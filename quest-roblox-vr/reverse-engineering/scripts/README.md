@@ -7,6 +7,7 @@ Use this on a PC where the original APK is present. Keep the APK, extracted nati
 - PowerShell 7 or Windows PowerShell
 - JADX CLI available as `jadx` on PATH
 - LLVM tools available on PATH: `llvm-readelf`, `llvm-objdump`, `llvm-strings`
+- Python 3 (for the evidence organizer)
 
 ## Run
 
@@ -18,17 +19,29 @@ From the repository root:
 
 If LLVM/JADX aren't on PATH, pass their executable paths via `-LlvmReadelf`, `-LlvmObjdump`, `-LlvmStrings`, and `-Jadx`.
 
+## Organize focused evidence
+
+After the first script finishes:
+
+```powershell
+python .\quest-roblox-vr\reverse-engineering\scripts\organize-native-startup-evidence.py "C:\temp\roblox2014-analysis"
+```
+
+This creates `NATIVE_STARTUP_RECOVERY` with extracted exact-symbol disassembly blocks, an index of labels found/missing, keyword string hits, and a call-graph status note. It does **not** analyze branches or invent a call graph.
+
 ## Send back only the focused evidence
 
-From the output folder, search the disassembly/symbol dump for:
+Prioritize:
 
-- `JNI_OnLoad`
-- `Java_com_roblox_client_ActivityGlView_nativeStartUpGraphics`
-- `Java_com_roblox_client_ActivityGlView_nativeStartGame`
-- `Java_com_roblox_client_ActivityGlView_nativeShutDownGraphics`
-- `Java_com_roblox_client_ActivityGlView_nativeStopGame`
+- `NATIVE_STARTUP_RECOVERY/JNI_OnLoad.asm` (if exact label found)
+- `NATIVE_STARTUP_RECOVERY/Java_com_roblox_client_ActivityGlView_nativeStartUpGraphics.asm`
+- `NATIVE_STARTUP_RECOVERY/Java_com_roblox_client_ActivityGlView_nativeStartGame.asm`
+- `02_target_disassembly_index.md`
+- `keyword_strings.txt`
+- `libroblox-elf-header.txt`
+- JADX source/smali for `ActivityGlView` lifecycle and native declarations
 
-From JADX output, find the original `ActivityGlView` and `ActivityNativeMain` class/methods. The important methods are constructor, `onCreate`, `surfaceCreated`, `surfaceChanged`, `surfaceDestroyed`, and any launch helper. Include call order and exact argument construction, but redact tokens, account data, URLs containing secrets, and unrelated private data.
+Redact tokens, account data, URLs containing secrets, and unrelated private data.
 
 ## Caveats
 
