@@ -1,0 +1,6 @@
+# Native binary and Android reverse-engineering helpers
+capstone>=5.0.6
+pyelftools>=0.32
+lief>=0.16
+frida-tools>=14.0
+androguard>=4.1
