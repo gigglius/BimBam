@@ -1,0 +1,12 @@
+# Local binaries and proprietary source artifacts
+analysis/input/
+analysis/output/
+analysis/**/*.so
+analysis/**/*.apk
+analysis/**/*.obb
+analysis/**/*.elf
+analysis/**/*.dmp
+tools/ghidra/
+__pycache__/
+*.py[cod]
+.venv/
