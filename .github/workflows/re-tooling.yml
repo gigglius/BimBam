@@ -1,0 +1,50 @@
+name: Reverse-engineering toolchain
+
+on:
+  push:
+    branches: [tools/codespaces-re-tooling]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install system tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y binutils file llvm clang lld apktool
+      - name: Install Python analysis dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-re.txt
+      - name: Validate scripts compile
+        run: python -m compileall -q scripts
+      - name: Validate CLI entry points
+        run: |
+          python scripts/elf_report.py --help
+          python scripts/disasm_arm.py --help
+          python scripts/scan_got_refs.py --help
+          python scripts/investigate_callbacks.py --help
+          python scripts/scan_jni.py --help
+          python scripts/target_report.py --help
+      - name: Validate toolchain
+        run: |
+          file --version
+          readelf --version
+          llvm-objdump --version
+          python -c "import capstone, elftools, lief; print('Capstone', capstone.__version__); print('pyelftools', elftools.__version__); print('LIEF', lief.__version__)"
+      - name: Confirm proprietary binaries are not tracked
+        run: |
+          if git ls-files | grep -E '(^|/)(libroblox|Roblox2014).*\.(so|apk|obb)$'; then
+            echo "Unexpected proprietary binary tracked in repository"
+            exit 1
+          fi
