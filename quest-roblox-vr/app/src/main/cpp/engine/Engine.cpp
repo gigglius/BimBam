@@ -25,11 +25,18 @@ std::shared_ptr<BasePart> makePart(const std::string& name, const Vec3& size, in
 
 }  // namespace
 
-Engine::Engine() : dm_(std::make_shared<DataModel>()) {
+Engine::Engine() {
+    BB_LOGI("crashstage: Engine ctor DataModel allocation begin");
+    dm_ = std::make_shared<DataModel>();
+    BB_LOGI("crashstage: Engine ctor DataModel allocation complete");
+    BB_LOGI("crashstage: Engine ctor ScriptContext allocation begin");
     scripts_ = std::make_unique<ScriptContext>(*dm_, *this);
+    BB_LOGI("crashstage: Engine ctor ScriptContext allocation complete");
+    BB_LOGI("crashstage: Engine ctor callback registration begin");
     dm_->onReparented = [this](Instance* i) {
         if (dynamic_cast<ScriptInstance*>(i) || !i->children().empty()) scriptsDirty_ = true;
     };
+    BB_LOGI("crashstage: Engine ctor callback registration complete");
 }
 
 Engine::~Engine() {
