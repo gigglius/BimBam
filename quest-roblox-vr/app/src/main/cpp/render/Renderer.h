@@ -26,6 +26,7 @@ public:
     // Draws into the currently bound framebuffer/viewport.
     void renderView(const Mat4& view, const Mat4& proj, const Vec3& eye);
     void shutdown();
+    bool linearOutput = false;  // set when rendering into an sRGB swapchain
     LightGrid& lightGrid() { return grid_; }
     const LightingParams& lighting() const { return lp_; }
 

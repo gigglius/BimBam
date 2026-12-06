@@ -69,6 +69,7 @@ uniform vec3 uOutdoor;
 uniform vec3 uFogColor;
 uniform float uUseGrid;
 uniform float uOutlines;
+uniform float uLinearOut;
 in vec4 vCol;
 in vec2 vUv;
 in vec3 vFace;
@@ -102,6 +103,7 @@ void main() {
     }
     col = mix(uFogColor, col, vFog);
     oColor = vec4(col, vCol.a);
+    if (uLinearOut > 0.5) oColor.rgb = pow(max(oColor.rgb, vec3(0.0)), vec3(2.2));
 }
 )";
 
@@ -124,6 +126,7 @@ uniform float uHasSky;
 uniform vec3 uTint;
 uniform vec3 uFogColor;
 uniform float uFogAmount;
+uniform float uLinearOut;
 in vec3 vDir;
 out vec4 oColor;
 void main() {
@@ -134,6 +137,7 @@ void main() {
     c *= uTint;
     c = mix(c, uFogColor, uFogAmount);
     oColor = vec4(c, 1.0);
+    if (uLinearOut > 0.5) oColor.rgb = pow(max(oColor.rgb, vec3(0.0)), vec3(2.2));
 }
 )";
 
@@ -157,10 +161,12 @@ const char* kSpriteFS = R"(#version 300 es
 precision highp float;
 uniform sampler2D uTex;
 uniform vec4 uColor;
+uniform float uLinearOut;
 in vec2 vUv;
 out vec4 oColor;
 void main() {
     oColor = texture(uTex, vUv) * uColor;
+    if (uLinearOut > 0.5) oColor.rgb = pow(max(oColor.rgb, vec3(0.0)), vec3(2.2));
 }
 )";
 
@@ -550,6 +556,7 @@ void Renderer::renderView(const Mat4& view, const Mat4& proj, const Vec3& eye) {
                 1.0f / (LightGridData::NY * LightGridData::CELL), 1.0f / (LightGridData::NZ * LightGridData::CELL));
     glUniform1f(U(partProg_, "uUseGrid"), hasGrid_ ? 1.0f : 0.0f);
     glUniform1f(U(partProg_, "uOutlines"), lp_.outlines ? 1.0f : 0.0f);
+    glUniform1f(U(partProg_, "uLinearOut"), linearOutput ? 1.0f : 0.0f);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, studsTex_);
     glUniform1i(U(partProg_, "uStuds"), 0);
@@ -566,6 +573,7 @@ void Renderer::renderView(const Mat4& view, const Mat4& proj, const Vec3& eye) {
     glUseProgram(skyProg_);
     glUniformMatrix4fv(U(skyProg_, "uViewRotProj"), 1, GL_FALSE, skyVP.m);
     glUniform1f(U(skyProg_, "uHasSky"), hasSky_ ? 1.0f : 0.0f);
+    glUniform1f(U(skyProg_, "uLinearOut"), linearOutput ? 1.0f : 0.0f);
     setColor(skyProg_, "uTint", lp_.skyTint);
     setColor(skyProg_, "uFogColor", lp_.fogColor);
     glUniform1f(U(skyProg_, "uFogAmount"), lp_.fogEnd < 1000 ? 1.0f : 0.0f);
@@ -579,6 +587,7 @@ void Renderer::renderView(const Mat4& view, const Mat4& proj, const Vec3& eye) {
 
     // Sun / moon sprites, additive, at the far plane.
     glUseProgram(spriteProg_);
+    glUniform1f(U(spriteProg_, "uLinearOut"), linearOutput ? 1.0f : 0.0f);
     glEnable(GL_BLEND);
     auto sprite = [&](GLuint tex, const Vec3& dir, float size, const float* color, bool far) {
         Vec3 d = normalize(dir);

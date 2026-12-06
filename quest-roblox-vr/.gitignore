@@ -1,0 +1,6 @@
+.gradle/9.6.0/
+.gradle/file-system.probe
+.gradle/buildOutputCleanup/outputFiles.bin
+app/.cxx/
+app/build/
+local.properties
