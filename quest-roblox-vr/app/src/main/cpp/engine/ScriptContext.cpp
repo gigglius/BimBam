@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstring>
 #include <new>
+#include <stdexcept>
 
 #include "../third_party/lua51/lauxlib.h"
 #include "../third_party/lua51/lua.h"
@@ -766,8 +767,14 @@ methods.waitForChild = waitForChild
 // ------------------------------------------------------------- ScriptContext
 
 ScriptContext::ScriptContext(DataModel& dm, ScriptHost& host) : dm_(dm), host_(host) {
-    g_ctx = this;
+    BB_LOGI("crashstage: ScriptContext Lua state allocation begin");
     L_ = luaL_newstate();
+    if (!L_) {
+        BB_LOGE("crashstage: ScriptContext Lua state allocation failed (out of memory)");
+        throw std::runtime_error("Lua state allocation failed");
+    }
+    g_ctx = this;
+    BB_LOGI("crashstage: ScriptContext Lua state allocation complete");
     lua_State* L = L_;
     luaopen_base(L);
     luaopen_table(L);
