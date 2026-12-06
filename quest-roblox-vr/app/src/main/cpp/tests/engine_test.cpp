@@ -28,7 +28,7 @@ int main() {
   <Item class="Script" referent="RBX2"><Properties><string name="Name">Kill</string>
    <ProtectedString name="Source">script.Parent.Touched:connect(function(hit)
   local h = hit.Parent:FindFirstChild("Humanoid")
-  if h then h.Health = 0 print("killed " .. hit.Parent.Name) end
+  if h then print("killed " .. hit.Parent.Name); game.Players.LocalPlayer:LoadCharacter() end
 end)</ProtectedString></Properties></Item>
  </Item>
 </Item>
@@ -39,6 +39,8 @@ end)</ProtectedString></Properties></Item>
     CHECK(e.loadPlaceXml(xml, err));
     e.start();
     e.scripts().runString(R"(
+local doomed = Instance.new("Part", workspace)
+doomed.Name = "Fallen"; doomed.Position = Vector3.new(0, -600, 0)
 local p = Instance.new("Part", workspace)
 p.Name = "Falling"; p.Position = Vector3.new(-10, 30, 0); p.BrickColor = BrickColor.new("Bright red")
 print("brick", p.BrickColor.Name, tostring(p.Position.Y))
@@ -47,6 +49,7 @@ print("cf", math.floor(cf.lookVector.X + 0.5))
 spawn(function() wait(0.5) print("waited") end)
 game:GetService("RunService").Stepped:connect(function() end)
 print("players", #game.Players:GetPlayers(), game.Players.LocalPlayer.Name)
+print("sandbox", tostring(debug), tostring(loadstring))
 )", "test");
     InputState in;
     for (int i = 0; i < 60; i++) e.update(1 / 60.0, in);
@@ -56,6 +59,9 @@ print("players", #game.Players:GetPlayers(), game.Players.LocalPlayer.Name)
     CHECK(hasLine(e, "cf -1"));
     CHECK(hasLine(e, "waited"));
     CHECK(hasLine(e, "players 1 Player1"));
+    CHECK(hasLine(e, "sandbox nil nil"));
+    CHECK(!e.dm().getService("Workspace")->findFirstChild("Fallen"));
+    CHECK(!e.scripts().runString(std::string("\\x1bLua", 4), "untrusted-bytecode"));
     auto ch = e.dm().getService("Workspace")->findFirstChild("Player1");
     CHECK(ch);
     auto torso = ch ? std::dynamic_pointer_cast<BasePart>(ch->findFirstChild("Torso")) : nullptr;
