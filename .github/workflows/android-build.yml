@@ -3,6 +3,7 @@ name: Android APK build
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -15,9 +16,6 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Import original 2014 dashboard artwork
-        run: unzip -o BimBam_2014_dashboard_import.zip -d .
-
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -27,12 +25,26 @@ jobs:
       - name: Install Android SDK packages
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "ndk;29.0.14206865" "cmake;3.22.1"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.6.0'
+
+      - name: Native engine desktop test
+        working-directory: quest-roblox-vr/app/src/main/cpp
+        run: |
+          set -e
+          mkdir -p /tmp/lua && cd /tmp/lua
+          for f in $GITHUB_WORKSPACE/quest-roblox-vr/app/src/main/cpp/third_party/lua51/*.c; do
+            case "$(basename "$f")" in lua.c|luac.c|print.c) continue;; esac
+            g++ -x c++ -O1 -c "$f"
+          done
+          cd $GITHUB_WORKSPACE/quest-roblox-vr/app/src/main/cpp
+          gcc -O1 -c third_party/miniz/miniz.c -o /tmp/miniz.o
+          g++ -std=c++17 -O1 -I. tests/engine_test.cpp engine/*.cpp third_party/pugixml/pugixml.cpp /tmp/miniz.o /tmp/lua/*.o -lpthread -o /tmp/engine_test
+          /tmp/engine_test
 
       - name: Build debug APK
         working-directory: quest-roblox-vr

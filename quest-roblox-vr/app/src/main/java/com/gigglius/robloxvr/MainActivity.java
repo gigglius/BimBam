@@ -178,7 +178,14 @@ public class MainActivity extends Activity {
             lp.rowSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f);
             lp.setMargins(dp(5), dp(5), dp(5), dp(5));
             tiles.addView(tile, lp);
-            tile.setOnClickListener(v -> { page = name; render(); });
+            tile.setOnClickListener(v -> {
+                if ("Games".equals(name)) {
+                    startActivity(new android.content.Intent(this, android.app.NativeActivity.class));
+                } else {
+                    page = name;
+                    render();
+                }
+            });
         }
     }
 
