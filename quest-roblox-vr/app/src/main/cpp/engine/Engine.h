@@ -23,7 +23,7 @@ public:
     Engine();
     ~Engine() override;
 
-    bool loadPlaceXml(const std::string& xml, std::string& err);
+    bool loadPlaceXml(const std::string& xml, std::string& err, bool disableScripts = true);
     void loadDefaultPlace();
     void start();
     void update(double dt, const InputState& in);
