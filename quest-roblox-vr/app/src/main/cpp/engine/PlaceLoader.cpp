@@ -147,7 +147,7 @@ struct Loader {
 
 }  // namespace
 
-bool loadPlaceXml(DataModel& dm, const std::string& xml, std::string& error) {
+bool loadPlaceXml(DataModel& dm, const std::string& xml, std::string& error, bool disableScripts) {
     BB_LOGI("crashstage: PlaceLoader XML parse begin bytes=%zu", xml.size());
     pugi::xml_document doc;
     auto res = doc.load_buffer(xml.data(), xml.size());
@@ -170,18 +170,20 @@ bool loadPlaceXml(DataModel& dm, const std::string& xml, std::string& error) {
         loader.loadItem(item, dm, nullptr, true);
     }
     BB_LOGI("crashstage: PlaceLoader object tree built topLevel=%zu references=%zu", topLevelCount, loader.refs.size());
-    // Legacy place scripts are untrusted. Keep every imported Script/LocalScript
-    // disabled during compatibility testing, regardless of its serialized Disabled flag.
-    std::vector<InstanceRef> imported;
-    dm.collectDescendants(imported);
-    size_t disabledScripts = 0;
-    for (const auto& node : imported) {
-        if (auto* script = dynamic_cast<ScriptInstance*>(node.get())) {
-            script->disabled = true;
-            ++disabledScripts;
+    if (disableScripts) {
+        // Legacy place scripts are untrusted. Keep every imported Script/LocalScript
+        // disabled during compatibility testing, regardless of its serialized Disabled flag.
+        std::vector<InstanceRef> imported;
+        dm.collectDescendants(imported);
+        size_t disabledCount = 0;
+        for (const auto& node : imported) {
+            if (auto* script = dynamic_cast<ScriptInstance*>(node.get())) {
+                script->disabled = true;
+                ++disabledCount;
+            }
         }
+        BB_LOGI("crashstage: PlaceLoader scripts disabled for safe import count=%zu", disabledCount);
     }
-    BB_LOGI("crashstage: PlaceLoader scripts disabled for safe import count=%zu", disabledScripts);
     for (auto& r : loader.refs) {
         auto it = loader.byRef.find(r.referent);
         if (it == loader.byRef.end()) continue;
