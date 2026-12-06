@@ -942,14 +942,18 @@ bool ScriptContext::shouldRun(const ScriptInstance& s) const {
 }
 
 void ScriptContext::startScriptsIn(Instance& root) {
+    BB_LOGI("crashstage: Lua script scan begin root=%s", root.fullName().c_str());
     std::vector<InstanceRef> all{root.ref()};
     root.collectDescendants(all);
+    size_t eligible = 0;
     for (auto& i : all)
         if (auto* s = dynamic_cast<ScriptInstance*>(i.get()))
-            if (shouldRun(*s)) startScript(*s);
+            if (shouldRun(*s)) { ++eligible; startScript(*s); }
+    BB_LOGI("crashstage: Lua script scan complete descendants=%zu eligible=%zu", all.size(), eligible);
 }
 
 void ScriptContext::startScript(ScriptInstance& script) {
+    BB_LOGI("crashstage: Lua script begin name=%s bytes=%zu", script.fullName().c_str(), script.source.size());
     script.started = true;
     if (isBinaryLuaChunk(script.source)) {
         emit(2, "binary Lua bytecode is disabled for place scripts: " + script.fullName());
@@ -960,6 +964,7 @@ void ScriptContext::startScript(ScriptInstance& script) {
     int threadRef = luaL_ref(L, LUA_REGISTRYINDEX);
     std::string chunk = "=" + script.fullName();
     if (luaL_loadbuffer(co, script.source.data(), script.source.size(), chunk.c_str()) != 0) {
+        BB_LOGE("crashstage: Lua compile failed script=%s error=%s", script.fullName().c_str(), lua_tostring(co, -1) ? lua_tostring(co, -1) : "unknown");
         emit(2, lua_tostring(co, -1));
         luaL_unref(L, LUA_REGISTRYINDEX, threadRef);
         return;
@@ -972,13 +977,16 @@ void ScriptContext::startScript(ScriptInstance& script) {
     lua_setfield(co, -2, "__index");
     lua_setmetatable(co, -2);
     lua_setfenv(co, -2);
+    BB_LOGI("crashstage: Lua script execute begin name=%s", script.fullName().c_str());
     resume(co, 0, threadRef);
+    BB_LOGI("crashstage: Lua script initial resume returned name=%s", script.fullName().c_str());
 }
 
 void ScriptContext::resume(lua_State* co, int nargs, int threadRef) {
     int status = lua_resume(co, nargs);
     if (status != 0 && status != LUA_YIELD) {
         std::string msg = lua_tostring(co, -1) ? lua_tostring(co, -1) : "error";
+        BB_LOGE("crashstage: Lua coroutine failed status=%d error=%s", status, msg.c_str());
         // The debug library is deliberately unavailable to untrusted place code.
         emit(2, msg);
     }
@@ -1036,6 +1044,7 @@ void ScriptContext::step() {
 }
 
 bool ScriptContext::runString(const std::string& code, const std::string& chunkName) {
+    BB_LOGI("crashstage: Lua runString begin chunk=%s bytes=%zu", chunkName.c_str(), code.size());
     if (isBinaryLuaChunk(code)) {
         emit(2, "binary Lua bytecode is disabled");
         return false;
@@ -1043,12 +1052,13 @@ bool ScriptContext::runString(const std::string& code, const std::string& chunkN
     lua_State* co = lua_newthread(L_);
     int threadRef = luaL_ref(L_, LUA_REGISTRYINDEX);
     if (luaL_loadbuffer(co, code.data(), code.size(), ("=" + chunkName).c_str()) != 0) {
+        BB_LOGE("crashstage: Lua runString compile failed chunk=%s error=%s", chunkName.c_str(), lua_tostring(co, -1) ? lua_tostring(co, -1) : "unknown");
         emit(2, lua_tostring(co, -1));
         luaL_unref(L_, LUA_REGISTRYINDEX, threadRef);
         return false;
     }
     resume(co, 0, threadRef);
-    return true;
-}
+    BB_LOGI("crashstage: Lua runString returned chunk=%s", chunkName.c_str());
+    return true;}
 
 }  // namespace bb
