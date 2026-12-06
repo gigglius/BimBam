@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 
 #include <cmath>
+#include <exception>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -417,7 +418,7 @@ bool readFile(const std::string& path, std::string& out) {
     return true;
 }
 
-void setupEngine(App& app) {
+bool setupEngine(App& app) {
     BB_LOGI("crashstage: engine setup begin");
     android_app* a = app.android;
     std::string ext = a->activity->externalDataPath ? a->activity->externalDataPath : "";
@@ -432,7 +433,15 @@ void setupEngine(App& app) {
 
     BB_LOGI("startup: asset sources configured (%s)", app.assets.empty() ? "no OBB/content source" : "content source available");
     BB_LOGI("crashstage: Engine construction begin");
-    app.engine = std::make_unique<Engine>();
+    try {
+        app.engine = std::make_unique<Engine>();
+    } catch (const std::exception& e) {
+        BB_LOGE("crashstage: Engine construction failed: %s", e.what());
+        return false;
+    } catch (...) {
+        BB_LOGE("crashstage: Engine construction failed: unknown exception");
+        return false;
+    }
     BB_LOGI("crashstage: Engine construction complete");
     std::string xml, err;
     bool havePlace = readFile(ext + "/place.rbxlx", xml);
@@ -450,6 +459,7 @@ void setupEngine(App& app) {
     if (readAsset(a, "scripts/demo.lua", demo)) { BB_LOGI("crashstage: demo Lua execution begin bytes=%zu", demo.size()); bool ok = app.engine->scripts().runString(demo, "demo"); BB_LOGI("crashstage: demo Lua execution returned ok=%d", ok ? 1 : 0); }
     else BB_LOGI("crashstage: no demo Lua asset");
     BB_LOGI("crashstage: engine setup complete");
+    return true;
 }
 
 void handleCmd(android_app* a, int32_t cmd) {
@@ -468,7 +478,11 @@ void android_main(android_app* a) {
     app.android = a;
     a->userData = &app;
     a->onAppCmd = handleCmd;
-    setupEngine(app);
+    if (!setupEngine(app)) {
+        BB_LOGE("startup: engine setup failed; stopping activity safely");
+        ANativeActivity_finish(a->activity);
+        return;
+    }
     BB_LOGI("startup: entering OpenXR initialization");
     if (!initXr(app)) {
         BB_LOGE("OpenXR initialisation failed; this build needs a Quest/OpenXR runtime");
