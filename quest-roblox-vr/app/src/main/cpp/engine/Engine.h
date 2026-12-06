@@ -50,7 +50,8 @@ private:
     std::shared_ptr<DataModel> dm_;
     std::unique_ptr<ScriptContext> scripts_;
     PhysicsWorld physics_;
-    std::vector<BasePart*> parts_;
+    std::vector<BasePart*> parts_;  // non-owning view into partRefs_
+    std::vector<std::shared_ptr<BasePart>> partRefs_;  // pins parts for the whole frame, including Lua callbacks
     std::vector<std::pair<std::weak_ptr<Instance>, double>> debris_;
     std::shared_ptr<Player> player_;
     std::weak_ptr<Instance> character_;
