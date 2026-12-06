@@ -331,6 +331,9 @@ std::string Instance::fullName() const {
 }
 
 void Instance::destroy() {
+    // setParent(nullptr) can drop the final tree-owned reference. Pin this
+    // instance until recursive destruction and signal cleanup have completed.
+    auto keepAlive = weak_from_this().lock();
     if (destroyed) return;
     setParent(nullptr);
     destroyed = true;

@@ -121,6 +121,7 @@ bool initActions(App& app) {
 }
 
 bool initXr(App& app) {
+    BB_LOGI("startup: OpenXR loader initialization begin");
     PFN_xrInitializeLoaderKHR initLoader = nullptr;
     xrGetInstanceProcAddr(XR_NULL_HANDLE, "xrInitializeLoaderKHR", reinterpret_cast<PFN_xrVoidFunction*>(&initLoader));
     if (initLoader) {
@@ -140,17 +141,21 @@ bool initXr(App& app) {
     ci.enabledExtensionCount = 2;
     ci.enabledExtensionNames = exts;
     XR_CHECK(xrCreateInstance(&ci, &app.instance));
+    BB_LOGI("startup: OpenXR instance created");
 
     XrSystemGetInfo sgi{XR_TYPE_SYSTEM_GET_INFO};
     sgi.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
     XR_CHECK(xrGetSystem(app.instance, &sgi, &app.systemId));
+    BB_LOGI("startup: OpenXR HMD system acquired");
 
     PFN_xrGetOpenGLESGraphicsRequirementsKHR getReq = nullptr;
     xrGetInstanceProcAddr(app.instance, "xrGetOpenGLESGraphicsRequirementsKHR", reinterpret_cast<PFN_xrVoidFunction*>(&getReq));
     XrGraphicsRequirementsOpenGLESKHR req{XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_ES_KHR};
     if (getReq) getReq(app.instance, app.systemId, &req);
 
+    BB_LOGI("startup: EGL initialization begin");
     if (!initEgl(app)) { BB_LOGE("EGL init failed"); return false; }
+    BB_LOGI("startup: EGL context current");
 
     XrGraphicsBindingOpenGLESAndroidKHR gb{XR_TYPE_GRAPHICS_BINDING_OPENGL_ES_ANDROID_KHR};
     gb.display = app.display;
@@ -160,6 +165,7 @@ bool initXr(App& app) {
     sci.next = &gb;
     sci.systemId = app.systemId;
     XR_CHECK(xrCreateSession(app.instance, &sci, &app.session));
+    BB_LOGI("startup: OpenXR session created");
 
     XrReferenceSpaceCreateInfo rs{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
     rs.poseInReferenceSpace.orientation.w = 1;
@@ -220,10 +226,12 @@ bool initXr(App& app) {
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
+    BB_LOGI("startup: OpenXR swapchains created");
     if (!initActions(app)) return false;
     app.renderer = std::make_unique<Renderer>();
     app.renderer->init(app.assets.empty() ? nullptr : &app.assets);
     app.renderer->linearOutput = format == GL_SRGB8_ALPHA8;
+    BB_LOGI("startup: renderer initialized; OpenXR startup complete");
     return true;
 }
 
@@ -373,6 +381,7 @@ bool readFile(const std::string& path, std::string& out) {
 }
 
 void setupEngine(App& app) {
+    BB_LOGI("startup: engine setup begin");
     android_app* a = app.android;
     std::string ext = a->activity->externalDataPath ? a->activity->externalDataPath : "";
     std::string obbDir = a->activity->obbPath ? a->activity->obbPath : "";
@@ -384,6 +393,7 @@ void setupEngine(App& app) {
     app.assets.addSource(openDirSource(ext + "/content2014"));
     BB_LOGI("2014 assets: put main.1.com.roblox.client.obb in %s", obbDir.c_str());
 
+    BB_LOGI("startup: asset sources configured (%s)", app.assets.empty() ? "no OBB/content source" : "content source available");
     app.engine = std::make_unique<Engine>();
     std::string xml, err;
     if ((readFile(ext + "/place.rbxlx", xml) || readAsset(a, "places/place.rbxlx", xml)) && app.engine->loadPlaceXml(xml, err)) {
@@ -392,9 +402,12 @@ void setupEngine(App& app) {
         if (!err.empty()) BB_LOGE("place load failed: %s", err.c_str());
         app.engine->loadDefaultPlace();
     }
+    BB_LOGI("startup: place setup complete; starting engine");
     app.engine->start();
+    BB_LOGI("startup: engine started");
     std::string demo;
     if (readAsset(a, "scripts/demo.lua", demo)) app.engine->scripts().runString(demo, "demo");
+    BB_LOGI("startup: engine setup complete");
 }
 
 void handleCmd(android_app* a, int32_t cmd) {
@@ -406,11 +419,13 @@ void handleCmd(android_app* a, int32_t cmd) {
 }  // namespace
 
 void android_main(android_app* a) {
+    BB_LOGI("startup: NativeActivity android_main entered");
     App app;
     app.android = a;
     a->userData = &app;
     a->onAppCmd = handleCmd;
     setupEngine(app);
+    BB_LOGI("startup: entering OpenXR initialization");
     if (!initXr(app)) {
         BB_LOGE("OpenXR initialisation failed; this build needs a Quest/OpenXR runtime");
         ANativeActivity_finish(a->activity);

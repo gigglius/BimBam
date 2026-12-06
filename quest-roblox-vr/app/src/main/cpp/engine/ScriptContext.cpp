@@ -28,6 +28,10 @@ const char* const CACHE_KEY = "bb.instcache";
 const char* const METHODS_KEY = "bb.methods";
 const char* const SIGMETHODS_KEY = "bb.sigmethods";
 
+bool isBinaryLuaChunk(const std::string& source) {
+    return !source.empty() && static_cast<unsigned char>(source.front()) == 0x1b;
+}
+
 struct SignalUD {
     InstanceRef owner;
     Signal* sig;
@@ -769,7 +773,7 @@ ScriptContext::ScriptContext(DataModel& dm, ScriptHost& host) : dm_(dm), host_(h
     luaopen_table(L);
     luaopen_string(L);
     luaopen_math(L);
-    luaopen_debug(L);
+    // Do not expose Lua's debug library to imported place scripts.
     lua_settop(L, 0);
     lua_pushcfunction(L, luaopen_os);
     lua_call(L, 0, 1);
@@ -781,8 +785,12 @@ ScriptContext::ScriptContext(DataModel& dm, ScriptHost& host) : dm_(dm), host_(h
     }
     lua_setglobal(L, "os");
     lua_settop(L, 0);
-    lua_pushnil(L); lua_setglobal(L, "dofile");
-    lua_pushnil(L); lua_setglobal(L, "loadfile");
+    // Scripts are source-only and cannot introspect/change their environments or
+    // load arbitrary chunks. The host uses the C API directly for trusted chunks.
+    for (const char* name : {"debug", "dofile", "loadfile", "load", "loadstring", "getfenv", "setfenv"}) {
+        lua_pushnil(L);
+        lua_setglobal(L, name);
+    }
 
     lua_newtable(L);
     lua_newtable(L);
@@ -943,6 +951,10 @@ void ScriptContext::startScriptsIn(Instance& root) {
 
 void ScriptContext::startScript(ScriptInstance& script) {
     script.started = true;
+    if (isBinaryLuaChunk(script.source)) {
+        emit(2, "binary Lua bytecode is disabled for place scripts: " + script.fullName());
+        return;
+    }
     lua_State* L = L_;
     lua_State* co = lua_newthread(L);
     int threadRef = luaL_ref(L, LUA_REGISTRYINDEX);
@@ -967,13 +979,7 @@ void ScriptContext::resume(lua_State* co, int nargs, int threadRef) {
     int status = lua_resume(co, nargs);
     if (status != 0 && status != LUA_YIELD) {
         std::string msg = lua_tostring(co, -1) ? lua_tostring(co, -1) : "error";
-        lua_getglobal(L_, "debug");
-        lua_getfield(L_, -1, "traceback");
-        lua_pushthread(co);
-        lua_xmove(co, L_, 1);
-        lua_pushstring(L_, msg.c_str());
-        if (lua_pcall(L_, 2, 1, 0) == 0 && lua_isstring(L_, -1)) msg = lua_tostring(L_, -1);
-        lua_settop(L_, 0);
+        // The debug library is deliberately unavailable to untrusted place code.
         emit(2, msg);
     }
     luaL_unref(L_, LUA_REGISTRYINDEX, threadRef);
@@ -1030,6 +1036,10 @@ void ScriptContext::step() {
 }
 
 bool ScriptContext::runString(const std::string& code, const std::string& chunkName) {
+    if (isBinaryLuaChunk(code)) {
+        emit(2, "binary Lua bytecode is disabled");
+        return false;
+    }
     lua_State* co = lua_newthread(L_);
     int threadRef = luaL_ref(L_, LUA_REGISTRYINDEX);
     if (luaL_loadbuffer(co, code.data(), code.size(), ("=" + chunkName).c_str()) != 0) {
