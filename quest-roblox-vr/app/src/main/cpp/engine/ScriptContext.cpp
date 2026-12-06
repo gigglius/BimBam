@@ -780,6 +780,7 @@ ScriptContext::ScriptContext(DataModel& dm, ScriptHost& host) : dm_(dm), host_(h
     luaopen_table(L);
     luaopen_string(L);
     luaopen_math(L);
+    BB_LOGI("crashstage: ScriptContext standard Lua libraries registered");
     // Do not expose Lua's debug library to imported place scripts.
     lua_settop(L, 0);
     lua_pushcfunction(L, luaopen_os);
@@ -791,6 +792,7 @@ ScriptContext::ScriptContext(DataModel& dm, ScriptHost& host) : dm_(dm), host_(h
         lua_setfield(L, -2, f);
     }
     lua_setglobal(L, "os");
+    BB_LOGI("crashstage: ScriptContext restricted os table registered");
     lua_settop(L, 0);
     // Scripts are source-only and cannot introspect/change their environments or
     // load arbitrary chunks. The host uses the C API directly for trusted chunks.
@@ -805,6 +807,7 @@ ScriptContext::ScriptContext(DataModel& dm, ScriptHost& host) : dm_(dm), host_(h
     lua_setfield(L, -2, "__mode");
     lua_setmetatable(L, -2);
     lua_setfield(L, LUA_REGISTRYINDEX, CACHE_KEY);
+    BB_LOGI("crashstage: ScriptContext instance cache registered");
 
     newMeta(L, MT_INSTANCE, inst_index, inst_tostring, inst_eq, gcUD<InstanceRef>);
     lua_pushcfunction(L, inst_newindex); lua_setfield(L, -2, "__newindex");
@@ -822,6 +825,7 @@ ScriptContext::ScriptContext(DataModel& dm, ScriptHost& host) : dm_(dm), host_(h
     newMeta(L, MT_SIGNAL, sig_index, sig_tostring, nullptr, gcUD<SignalUD>); lua_pop(L, 1);
     newMeta(L, MT_CONNECTION, conn_index, nullptr, nullptr, gcUD<std::shared_ptr<Connection>>); lua_pop(L, 1);
     newMeta(L, MT_RAY, ray_index, nullptr, nullptr, nullptr); lua_pop(L, 1);
+    BB_LOGI("crashstage: ScriptContext userdata metatables registered");
 
     // Instance methods (with 2014-era lowercase aliases).
     lua_newtable(L);
@@ -872,6 +876,7 @@ ScriptContext::ScriptContext(DataModel& dm, ScriptHost& host) : dm_(dm), host_(h
     setfn(L, "Connect", sig_connect);
     lua_pushvalue(L, -1);
     lua_setfield(L, LUA_REGISTRYINDEX, SIGMETHODS_KEY);
+    BB_LOGI("crashstage: ScriptContext Instance methods and signal methods registered");
 
     // Globals
     lua_pushcfunction(L, g_wait); lua_setglobal(L, "wait");
@@ -910,6 +915,7 @@ ScriptContext::ScriptContext(DataModel& dm, ScriptHost& host) : dm_(dm), host_(h
     auto ws = dm_.getService("Workspace");
     pushInstance(L, ws); lua_setglobal(L, "workspace");
     pushInstance(L, ws); lua_setglobal(L, "Workspace");
+    BB_LOGI("crashstage: ScriptContext Roblox globals registered");
 
     if (luaL_loadbuffer(L, kPrelude, std::strlen(kPrelude), "=prelude") != 0) {
         BB_LOGE("prelude: %s", lua_tostring(L, -1));
@@ -920,12 +926,14 @@ ScriptContext::ScriptContext(DataModel& dm, ScriptHost& host) : dm_(dm), host_(h
         if (lua_pcall(L, 2, 0, 0) != 0) { BB_LOGE("prelude: %s", lua_tostring(L, -1)); lua_pop(L, 1); }
     }
     lua_settop(L, 0);
+    BB_LOGI("crashstage: ScriptContext prelude complete");
 
     Signal::luaDispatcher = [this](Connection& c, const Args& args) { dispatch(c.luaRef, args); };
     Signal::luaReleaser = [this](Connection& c) {
         luaL_unref(L_, LUA_REGISTRYINDEX, c.luaRef);
         c.luaRef = -2;
     };
+    BB_LOGI("crashstage: ScriptContext signal callbacks registered");
 }
 
 ScriptContext::~ScriptContext() {
