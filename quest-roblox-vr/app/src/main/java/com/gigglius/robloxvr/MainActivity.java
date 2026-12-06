@@ -5,6 +5,12 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.content.Intent;
+import android.net.Uri;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.OutputStream;
+import java.io.IOException;
 import android.view.Gravity;
 import android.util.Log;
 import android.view.View;
@@ -24,6 +30,7 @@ public class MainActivity extends Activity {
     private static final int BLUE = Color.rgb(20, 91, 164);
     private static final int EDGE = Color.rgb(91, 158, 216);
     private String page = "Home";
+    private static final int REQUEST_EXPORT_LOG = 4107;
 
     private int dp(float n) {
         return (int)(n * getResources().getDisplayMetrics().density + .5f);
@@ -142,6 +149,11 @@ public class MainActivity extends Activity {
 
         Button logout = button("Log Out");
         profile.addView(logout, new LinearLayout.LayoutParams(-1, dp(42)));
+        Button exportLog = button("Export Crash Log");
+        LinearLayout.LayoutParams exportParams = new LinearLayout.LayoutParams(-1, dp(42));
+        exportParams.topMargin = dp(8);
+        profile.addView(exportLog, exportParams);
+        exportLog.setOnClickListener(v -> exportCrashLog());
         logout.setOnClickListener(v -> new android.app.AlertDialog.Builder(this)
             .setTitle("Log Out")
             .setMessage("Account sign-out requires the original Roblox service.")
@@ -201,6 +213,33 @@ public class MainActivity extends Activity {
         Button back = button("‹  Back");
         panel.addView(back, new LinearLayout.LayoutParams(dp(150), dp(44)));
         back.setOnClickListener(v -> { page = "Home"; render(); });
+    }
+
+    private void exportCrashLog() {
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("text/plain");
+        intent.putExtra(Intent.EXTRA_TITLE, "BimBam-crashlog.txt");
+        startActivityForResult(intent, REQUEST_EXPORT_LOG);
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_EXPORT_LOG || resultCode != RESULT_OK || data == null) return;
+        File source = new File(getFilesDir(), "crashlog.txt");
+        if (!source.exists()) {
+            android.widget.Toast.makeText(this, "No crash log yet. Open Games first.", android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        try (FileInputStream in = new FileInputStream(source); OutputStream out = getContentResolver().openOutputStream(data.getData())) {
+            if (out == null) throw new IOException("Could not open destination");
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+            android.widget.Toast.makeText(this, "Crash log exported.", android.widget.Toast.LENGTH_LONG).show();
+        } catch (IOException e) {
+            android.widget.Toast.makeText(this, "Log export failed: " + e.getMessage(), android.widget.Toast.LENGTH_LONG).show();
+        }
     }
 
     @Override public void onBackPressed() {
