@@ -461,7 +461,9 @@ void handleCmd(android_app* a, int32_t cmd) {
 }  // namespace
 
 void android_main(android_app* a) {
+    if (a && a->activity && a->activity->internalDataPath) setLogFilePath(std::string(a->activity->internalDataPath) + "/crashlog.txt");
     BB_LOGI("startup: NativeActivity android_main entered");
+    BB_LOGI("diagnostics: persistent log path=%s/crashlog.txt", a->activity->internalDataPath ? a->activity->internalDataPath : "unavailable");
     App app;
     app.android = a;
     a->userData = &app;
