@@ -3,6 +3,7 @@
 
 namespace bb {
 enum class LogLevel { Info, Warn, Error };
+void setLogFilePath(const std::string& path);
 void logMessage(LogLevel level, const std::string& msg);
 void logf(LogLevel level, const char* fmt, ...);
 }  // namespace bb
