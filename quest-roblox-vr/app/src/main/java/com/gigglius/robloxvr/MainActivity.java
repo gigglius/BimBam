@@ -89,6 +89,8 @@ public class MainActivity extends Activity {
         if ("Home".equals(page)) {
             buildProfile(content);
             buildHomeTiles(content);
+        } else if ("Games".equals(page)) {
+            buildGamesPage(content);
         } else {
             buildSubpage(content);
         }
@@ -191,14 +193,51 @@ public class MainActivity extends Activity {
             lp.setMargins(dp(5), dp(5), dp(5), dp(5));
             tiles.addView(tile, lp);
             tile.setOnClickListener(v -> {
-                if ("Games".equals(name)) {
-                    startActivity(new android.content.Intent(this, android.app.NativeActivity.class));
-                } else {
-                    page = name;
-                    render();
-                }
+                page = name;
+                render();
             });
         }
+    }
+
+    private void launchTestGame(String gameId) {
+        Intent intent = new Intent(this, android.app.NativeActivity.class);
+        intent.putExtra("bimbam_game_id", gameId);
+        startActivity(intent);
+    }
+
+    private void buildGamesPage(LinearLayout parent) {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(18), dp(16), dp(18), dp(16));
+        panel.setBackground(panel(Color.rgb(15, 70, 137), EDGE));
+        parent.addView(panel, new LinearLayout.LayoutParams(-1, -1));
+
+        TextView heading = text("Games", 24, true);
+        panel.addView(heading, new LinearLayout.LayoutParams(-1, dp(48)));
+
+        Button morph = button("Morph Test Game");
+        panel.addView(morph, new LinearLayout.LayoutParams(-1, dp(58)));
+        TextView morphInfo = text("Character spawning, morph models and appearance", 13, false);
+        panel.addView(morphInfo, new LinearLayout.LayoutParams(-1, dp(34)));
+        morph.setOnClickListener(v -> launchTestGame("morph-test"));
+
+        Button classic = button("Classic 2014 Test Game");
+        LinearLayout.LayoutParams classicParams = new LinearLayout.LayoutParams(-1, dp(58));
+        classicParams.topMargin = dp(12);
+        panel.addView(classic, classicParams);
+        TextView classicInfo = text("Map loading, parts, tools and classic gameplay", 13, false);
+        panel.addView(classicInfo, new LinearLayout.LayoutParams(-1, dp(34)));
+        classic.setOnClickListener(v -> launchTestGame("classic-test"));
+
+        TextView note = text("Scripts remain disabled until compatibility testing is complete.", 12, false);
+        note.setPadding(0, dp(12), 0, 0);
+        panel.addView(note, new LinearLayout.LayoutParams(-1, dp(54)));
+
+        Button back = button("‹  Back");
+        LinearLayout.LayoutParams backParams = new LinearLayout.LayoutParams(dp(150), dp(44));
+        backParams.topMargin = dp(12);
+        panel.addView(back, backParams);
+        back.setOnClickListener(v -> { page = "Home"; render(); });
     }
 
     private void buildSubpage(LinearLayout parent) {
