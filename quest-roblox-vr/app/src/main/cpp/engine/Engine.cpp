@@ -54,18 +54,23 @@ void Engine::loadDefaultPlace() {
 }
 
 void Engine::start() {
+    BB_LOGI("crashstage: Engine::start create Player begin");
     auto players = std::static_pointer_cast<Players>(dm_->getService("Players"));
     player_ = std::static_pointer_cast<Player>(createInstance("Player"));
     player_->name = "Player1";
     player_->setParent(players.get());
     players->localPlayer = player_;
     players->playerAdded.fire({InstanceRef(player_)});
+    BB_LOGI("crashstage: Player created; initial script scan begin");
     scripts_->startScriptsIn(*dm_);
     scriptsDirty_ = false;
+    BB_LOGI("crashstage: initial script scan complete; character creation begin");
     loadCharacter(*player_);
+    BB_LOGI("crashstage: initial character creation complete");
 }
 
 void Engine::loadCharacter(Player& player) {
+    BB_LOGI("crashstage: character load begin player=%s", player.name.c_str());
     if (auto old = player.character.lock()) old->destroy();
     auto ws = dm_->getService("Workspace");
     auto model = createInstance("Model");
@@ -88,6 +93,7 @@ void Engine::loadCharacter(Player& player) {
         {"Left Leg", {1, 2, 1}, 37, {-0.5f, -2, 0}},
         {"Right Leg", {1, 2, 1}, 37, {0.5f, -2, 0}},
     };
+    BB_LOGI("crashstage: character spawn position=(%.2f, %.2f, %.2f)", spawnPos.x, spawnPos.y, spawnPos.z);
     for (auto& l : limbs) {
         auto p = makePart(l.name, l.size, l.color);
         p->characterLimb = true;
@@ -109,6 +115,7 @@ void Engine::loadCharacter(Player& player) {
     touching_.clear();
     player.characterAdded.fire({model});
     scriptsDirty_ = true;
+    BB_LOGI("crashstage: character load complete limbs=%zu", sizeof(limbs) / sizeof(limbs[0]));
 }
 
 void Engine::addDebris(const InstanceRef& inst, double lifetime) { debris_.push_back({inst, time_ + lifetime}); }
