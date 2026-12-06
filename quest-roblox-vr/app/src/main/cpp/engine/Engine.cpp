@@ -135,11 +135,18 @@ RaycastResult Engine::raycast(const Vec3& origin, const Vec3& dir, const std::ve
 
 void Engine::collectParts() {
     parts_.clear();
+    partRefs_.clear();
     std::vector<Instance*> stack{dm_->getService("Workspace").get()};
     while (!stack.empty()) {
         Instance* i = stack.back();
         stack.pop_back();
-        if (auto* p = dynamic_cast<BasePart*>(i)) parts_.push_back(p);
+        if (auto* p = dynamic_cast<BasePart*>(i)) {
+            auto keepAlive = std::dynamic_pointer_cast<BasePart>(i->ref());
+            if (keepAlive) {
+                partRefs_.push_back(std::move(keepAlive));
+                parts_.push_back(p);
+            }
+        }
         for (auto& c : i->children()) stack.push_back(c.get());
     }
 }
@@ -168,8 +175,19 @@ void Engine::update(double dtIn, const InputState& in) {
 
     collectParts();
     physics_.step(parts_, dt, kGravity);
-    for (auto* p : parts_)
-        if (!p->anchored && p->cframe.p.y < -500) p->destroy();
+
+    // Do not destroy an instance while iterating the raw collision snapshot. Keep
+    // strong references to every fallen part until cleanup has completed, then
+    // rebuild the snapshot before character collision processing.
+    std::vector<std::shared_ptr<BasePart>> fallen;
+    for (const auto& p : partRefs_)
+        if (!p->anchored && p->cframe.p.y < -500) fallen.push_back(p);
+    for (const auto& p : fallen) p->destroy();
+    collectParts();
+    for (auto it = touching_.begin(); it != touching_.end();) {
+        if (std::find(parts_.begin(), parts_.end(), *it) == parts_.end()) it = touching_.erase(it);
+        else ++it;
+    }
     updateCharacter(dt, in);
     collectParts();
     rs->heartbeat.fire({static_cast<double>(dt)});
@@ -198,8 +216,12 @@ void Engine::updateCharacter(float dt, const InputState& in) {
         if (time_ >= respawnAt_ && player_) loadCharacter(*player_);
         model = character_.lock();
     }
-    BasePart* torso = model ? asPart(model->findFirstChild("Torso")) : nullptr;
-    Humanoid* hum = model ? dynamic_cast<Humanoid*>(model->findFirstChildOfClass("Humanoid").get()) : nullptr;
+    // Keep the active character and its critical children alive across synchronous
+    // Lua callbacks. A Touched handler may call LoadCharacter and destroy this model.
+    auto torsoRef = model ? std::dynamic_pointer_cast<BasePart>(model->findFirstChild("Torso")) : nullptr;
+    auto humRef = model ? std::dynamic_pointer_cast<Humanoid>(model->findFirstChildOfClass("Humanoid")) : nullptr;
+    BasePart* torso = torsoRef.get();
+    Humanoid* hum = humRef.get();
     if (!torso || !hum) {
         if (model && respawnAt_ < 0) respawnAt_ = time_ + 5;
         return;
@@ -262,10 +284,15 @@ void Engine::updateCharacter(float dt, const InputState& in) {
     for (auto* p : nowTouching)
         if (!touching_.count(p)) {
             auto leg = model->findFirstChild("Left Leg");
-            p->touched.fire({leg ? leg : torso->ref()});
+            p->touched.fire({leg ? leg : torsoRef});
+            if (character_.lock() != model || model->destroyed || torsoRef->destroyed || humRef->destroyed) return;
         }
     for (auto* p : touching_)
-        if (!nowTouching.count(p) && std::find(parts_.begin(), parts_.end(), p) != parts_.end()) p->touchEnded.fire({torso->ref()});
+        if (!nowTouching.count(p) && std::find(parts_.begin(), parts_.end(), p) != parts_.end()) {
+            auto keepAlive = p->ref();
+            p->touchEnded.fire({torsoRef});
+            if (character_.lock() != model || model->destroyed || torsoRef->destroyed || humRef->destroyed) return;
+        }
     touching_ = nowTouching;
     if (hum->dead) return;  // a Touched handler may have killed us
     if (center.y < -500) hum->setHealth(0);
