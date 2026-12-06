@@ -61,7 +61,7 @@ print("sandbox", tostring(debug), tostring(loadstring))
     CHECK(hasLine(e, "players 1 Player1"));
     CHECK(hasLine(e, "sandbox nil nil"));
     CHECK(!e.dm().getService("Workspace")->findFirstChild("Fallen"));
-    CHECK(!e.scripts().runString(std::string("\\x1bLua", 4), "untrusted-bytecode"));
+    CHECK(!e.scripts().runString(std::string("\x1bLua", 4), "untrusted-bytecode"));
     auto ch = e.dm().getService("Workspace")->findFirstChild("Player1");
     CHECK(ch);
     auto torso = ch ? std::dynamic_pointer_cast<BasePart>(ch->findFirstChild("Torso")) : nullptr;
