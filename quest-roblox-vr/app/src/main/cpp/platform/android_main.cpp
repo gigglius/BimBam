@@ -418,6 +418,49 @@ bool readFile(const std::string& path, std::string& out) {
     return true;
 }
 
+std::string requestedGameId(android_app* a) {
+    if (!a || !a->activity || !a->activity->vm || !a->activity->clazz) return "classic-test";
+    JavaVM* vm = a->activity->vm;
+    JNIEnv* env = nullptr;
+    bool attached = false;
+    jint status = vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
+    if (status == JNI_EDETACHED) {
+        if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return "classic-test";
+        attached = true;
+    } else if (status != JNI_OK) {
+        return "classic-test";
+    }
+    std::string result = "classic-test";
+    jclass activityClass = env->GetObjectClass(a->activity->clazz);
+    jmethodID getIntent = env->GetMethodID(activityClass, "getIntent", "()Landroid/content/Intent;");
+    if (getIntent) {
+        jobject intent = env->CallObjectMethod(a->activity->clazz, getIntent);
+        if (intent) {
+            jclass intentClass = env->GetObjectClass(intent);
+            jmethodID getStringExtra = env->GetMethodID(intentClass, "getStringExtra", "(Ljava/lang/String;)Ljava/lang/String;");
+            if (getStringExtra) {
+                jstring key = env->NewStringUTF("bimbam_game_id");
+                auto value = static_cast<jstring>(env->CallObjectMethod(intent, getStringExtra, key));
+                if (value && !env->ExceptionCheck()) {
+                    const char* chars = env->GetStringUTFChars(value, nullptr);
+                    if (chars) {
+                        std::string candidate(chars);
+                        if (candidate == "morph-test" || candidate == "classic-test") result = candidate;
+                        env->ReleaseStringUTFChars(value, chars);
+                    }
+                }
+                env->DeleteLocalRef(key);
+            }
+            env->DeleteLocalRef(intentClass);
+            env->DeleteLocalRef(intent);
+        }
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    env->DeleteLocalRef(activityClass);
+    if (attached) vm->DetachCurrentThread();
+    return result;
+}
+
 bool setupEngine(App& app) {
     BB_LOGI("crashstage: engine setup begin");
     android_app* a = app.android;
@@ -444,7 +487,12 @@ bool setupEngine(App& app) {
     }
     BB_LOGI("crashstage: Engine construction complete");
     std::string xml, err;
-    bool havePlace = readFile(ext + "/place.rbxlx", xml);
+    const std::string gameId = requestedGameId(a);
+    const std::string selectedPlace = ext + "/" + gameId + ".rbxlx";
+    BB_LOGI("game selection: id=%s place=%s", gameId.c_str(), selectedPlace.c_str());
+    bool havePlace = readFile(selectedPlace, xml);
+    if (!havePlace) havePlace = readFile(ext + "/place.rbxlx", xml);
+    if (!havePlace) havePlace = readAsset(a, "places/" + gameId + ".rbxlx", xml);
     if (!havePlace) havePlace = readAsset(a, "places/place.rbxlx", xml);
     BB_LOGI("crashstage: place input available=%d bytes=%zu", havePlace ? 1 : 0, xml.size());
     if (havePlace) {
