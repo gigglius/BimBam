@@ -492,7 +492,7 @@ bool setupEngine(App& app) {
     BB_LOGI("game selection: id=%s place=%s", gameId.c_str(), selectedPlace.c_str());
     bool havePlace = readFile(selectedPlace, xml);
     if (!havePlace) havePlace = readFile(ext + "/place.rbxlx", xml);
-    if (!havePlace) havePlace = readAsset(a, "places/" + gameId + ".rbxlx", xml);
+    if (!havePlace) havePlace = readAsset(a, ("places/" + gameId + ".rbxlx").c_str(), xml);
     if (!havePlace) havePlace = readAsset(a, "places/place.rbxlx", xml);
     BB_LOGI("crashstage: place input available=%d bytes=%zu", havePlace ? 1 : 0, xml.size());
     if (havePlace) {
