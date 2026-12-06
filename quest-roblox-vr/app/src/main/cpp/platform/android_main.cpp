@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 
 #include <cmath>
+#include <exception>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -66,20 +67,32 @@ struct App {
     std::unique_ptr<Renderer> renderer;
     Assets assets;
     XrTime lastTime = 0;
+    uint64_t renderedFrames = 0;
 };
 
 bool initEgl(App& app) {
+    BB_LOGI("crashstage: EGL get display begin");
     app.display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-    eglInitialize(app.display, nullptr, nullptr);
+    if (app.display == EGL_NO_DISPLAY) { BB_LOGE("crashstage: EGL eglGetDisplay failed error=0x%x", eglGetError()); return false; }
+    EGLint major = 0, minor = 0;
+    if (eglInitialize(app.display, &major, &minor) != EGL_TRUE) { BB_LOGE("crashstage: EGL eglInitialize failed error=0x%x", eglGetError()); return false; }
+    BB_LOGI("crashstage: EGL initialized version=%d.%d", major, minor);
     const EGLint cfgAttr[] = {EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_DEPTH_SIZE, 0,
                               EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR, EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_NONE};
     EGLint n = 0;
-    if (!eglChooseConfig(app.display, cfgAttr, &app.config, 1, &n) || n == 0) return false;
+    if (!eglChooseConfig(app.display, cfgAttr, &app.config, 1, &n) || n == 0) { BB_LOGE("crashstage: EGL eglChooseConfig failed count=%d error=0x%x", n, eglGetError()); return false; }
+    BB_LOGI("crashstage: EGL config selected");
     const EGLint ctxAttr[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
     app.context = eglCreateContext(app.display, app.config, EGL_NO_CONTEXT, ctxAttr);
+    if (app.context == EGL_NO_CONTEXT) { BB_LOGE("crashstage: EGL eglCreateContext failed error=0x%x", eglGetError()); return false; }
+    BB_LOGI("crashstage: EGL ES3 context created");
     const EGLint pbAttr[] = {EGL_WIDTH, 16, EGL_HEIGHT, 16, EGL_NONE};
     app.surface = eglCreatePbufferSurface(app.display, app.config, pbAttr);
-    return eglMakeCurrent(app.display, app.surface, app.surface, app.context) == EGL_TRUE;
+    if (app.surface == EGL_NO_SURFACE) { BB_LOGE("crashstage: EGL eglCreatePbufferSurface failed error=0x%x", eglGetError()); return false; }
+    BB_LOGI("crashstage: EGL pbuffer surface created");
+    if (eglMakeCurrent(app.display, app.surface, app.surface, app.context) != EGL_TRUE) { BB_LOGE("crashstage: EGL eglMakeCurrent failed error=0x%x", eglGetError()); return false; }
+    BB_LOGI("crashstage: EGL context current");
+    return true;
 }
 
 XrPath path(App& app, const char* s) {
@@ -153,9 +166,9 @@ bool initXr(App& app) {
     XrGraphicsRequirementsOpenGLESKHR req{XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_ES_KHR};
     if (getReq) getReq(app.instance, app.systemId, &req);
 
-    BB_LOGI("startup: EGL initialization begin");
-    if (!initEgl(app)) { BB_LOGE("EGL init failed"); return false; }
-    BB_LOGI("startup: EGL context current");
+    BB_LOGI("crashstage: EGL initialization begin");
+    if (!initEgl(app)) { BB_LOGE("crashstage: EGL initialization aborted"); return false; }
+    BB_LOGI("crashstage: EGL initialization complete");
 
     XrGraphicsBindingOpenGLESAndroidKHR gb{XR_TYPE_GRAPHICS_BINDING_OPENGL_ES_ANDROID_KHR};
     gb.display = app.display;
@@ -217,11 +230,15 @@ bool initXr(App& app) {
         glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, sc.width, sc.height);
         sc.fbos.resize(imgCount);
         glGenFramebuffers(static_cast<GLsizei>(imgCount), sc.fbos.data());
+        BB_LOGI("crashstage: swapchain eye=%zu size=%dx%d images=%u", app.swapchains.size(), sc.width, sc.height, imgCount);
         for (uint32_t i = 0; i < imgCount; i++) {
             glBindFramebuffer(GL_FRAMEBUFFER, sc.fbos[i]);
             glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, sc.images[i].image, 0);
             glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, sc.depth);
+            GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+            if (status != GL_FRAMEBUFFER_COMPLETE) { BB_LOGE("crashstage: framebuffer incomplete eye=%zu image=%u status=0x%x glError=0x%x", app.swapchains.size(), i, status, glGetError()); return false; }
         }
+        BB_LOGI("crashstage: framebuffer complete eye=%zu", app.swapchains.size());
         app.swapchains.push_back(std::move(sc));
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -296,16 +313,24 @@ InputState readInput(App& app, XrTime time) {
 }
 
 void renderFrame(App& app) {
+    const uint64_t frameNo = ++app.renderedFrames;
+    const bool traceFrame = frameNo <= 3;
+    if (traceFrame) BB_LOGI("crashstage: frame %llu wait begin", static_cast<unsigned long long>(frameNo));
     XrFrameState fs{XR_TYPE_FRAME_STATE};
     XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO};
-    if (XR_FAILED(xrWaitFrame(app.session, &wi, &fs))) return;
+    XrResult waitResult = xrWaitFrame(app.session, &wi, &fs);
+    if (XR_FAILED(waitResult)) { BB_LOGE("crashstage: frame %llu xrWaitFrame failed result=%d", static_cast<unsigned long long>(frameNo), (int)waitResult); return; }
     XrFrameBeginInfo bi{XR_TYPE_FRAME_BEGIN_INFO};
-    xrBeginFrame(app.session, &bi);
+    XrResult beginResult = xrBeginFrame(app.session, &bi);
+    if (XR_FAILED(beginResult)) { BB_LOGE("crashstage: frame %llu xrBeginFrame failed result=%d", static_cast<unsigned long long>(frameNo), (int)beginResult); return; }
+    if (traceFrame) BB_LOGI("crashstage: frame %llu begun shouldRender=%d", static_cast<unsigned long long>(frameNo), fs.shouldRender ? 1 : 0);
 
     double dt = app.lastTime ? (fs.predictedDisplayTime - app.lastTime) / 1e9 : 1 / 72.0;
     app.lastTime = fs.predictedDisplayTime;
     InputState in = readInput(app, fs.predictedDisplayTime);
+    if (traceFrame) BB_LOGI("crashstage: frame %llu engine update begin", static_cast<unsigned long long>(frameNo));
     app.engine->update(dt, in);
+    if (traceFrame) BB_LOGI("crashstage: frame %llu engine update complete", static_cast<unsigned long long>(frameNo));
 
     std::vector<XrCompositionLayerProjectionView> projViews;
     XrCompositionLayerProjection layer{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
@@ -318,22 +343,29 @@ void renderFrame(App& app) {
         XrViewState vs{XR_TYPE_VIEW_STATE};
         std::vector<XrView> views(app.swapchains.size(), {XR_TYPE_VIEW});
         uint32_t n = 0;
-        xrLocateViews(app.session, &vli, &vs, static_cast<uint32_t>(views.size()), &n, views.data());
+        XrResult locateResult = xrLocateViews(app.session, &vli, &vs, static_cast<uint32_t>(views.size()), &n, views.data());
+        if (XR_FAILED(locateResult)) BB_LOGE("crashstage: frame %llu xrLocateViews failed result=%d", static_cast<unsigned long long>(frameNo), (int)locateResult);
+        else if (traceFrame) BB_LOGI("crashstage: frame %llu located views=%u", static_cast<unsigned long long>(frameNo), n);
+        if (XR_FAILED(locateResult) || n != app.swapchains.size()) { BB_LOGE("crashstage: frame %llu invalid view count located=%u swapchains=%zu", static_cast<unsigned long long>(frameNo), n, app.swapchains.size()); n = 0; }
 
         CFrame camera = app.engine->cameraCFrame();
         CFrame worldFromHead = camera;
         CFrame headInv = in.hasHead ? in.headLocal.inverse() : CFrame();
+        if (traceFrame) BB_LOGI("crashstage: frame %llu renderer prepare begin", static_cast<unsigned long long>(frameNo));
         app.renderer->prepare(*app.engine, camera.p);
+        if (traceFrame) BB_LOGI("crashstage: frame %llu renderer prepare complete", static_cast<unsigned long long>(frameNo));
         projViews.resize(n, {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW});
         for (uint32_t i = 0; i < n; i++) {
             Swapchain& sc = app.swapchains[i];
             uint32_t idx = 0;
             XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
-            xrAcquireSwapchainImage(sc.handle, &ai, &idx);
+            XrResult acquireResult = xrAcquireSwapchainImage(sc.handle, &ai, &idx);
+            if (XR_FAILED(acquireResult) || idx >= sc.fbos.size()) { BB_LOGE("crashstage: frame %llu eye=%u acquire failed result=%d index=%u fboCount=%zu", static_cast<unsigned long long>(frameNo), i, (int)acquireResult, idx, sc.fbos.size()); continue; }
             XrSwapchainImageWaitInfo swi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
             swi.timeout = XR_INFINITE_DURATION;
-            xrWaitSwapchainImage(sc.handle, &swi);
-
+            XrResult imageWaitResult = xrWaitSwapchainImage(sc.handle, &swi);
+            if (XR_FAILED(imageWaitResult)) { BB_LOGE("crashstage: frame %llu eye=%u image wait failed result=%d", static_cast<unsigned long long>(frameNo), i, (int)imageWaitResult); continue; }
+            if (traceFrame) BB_LOGI("crashstage: frame %llu eye=%u render begin", static_cast<unsigned long long>(frameNo), i);
             glBindFramebuffer(GL_FRAMEBUFFER, sc.fbos[idx]);
             glViewport(0, 0, sc.width, sc.height);
             CFrame eyeWorld = worldFromHead * (headInv * toCFrame(views[i].pose));
@@ -341,10 +373,14 @@ void renderFrame(App& app) {
             const XrFovf& f = views[i].fov;
             Mat4 proj = Mat4::perspectiveFov(f.angleLeft, f.angleRight, f.angleUp, f.angleDown, 0.1f, 5000.0f);
             app.renderer->renderView(view, proj, eyeWorld.p);
+            GLenum renderError = glGetError();
+            if (renderError != GL_NO_ERROR) BB_LOGE("crashstage: frame %llu eye=%u render GL error=0x%x", static_cast<unsigned long long>(frameNo), i, renderError);
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
             XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-            xrReleaseSwapchainImage(sc.handle, &ri);
+            XrResult releaseResult = xrReleaseSwapchainImage(sc.handle, &ri);
+            if (XR_FAILED(releaseResult)) BB_LOGE("crashstage: frame %llu eye=%u release failed result=%d", static_cast<unsigned long long>(frameNo), i, (int)releaseResult);
+            else if (traceFrame) BB_LOGI("crashstage: frame %llu eye=%u render complete", static_cast<unsigned long long>(frameNo), i);
             projViews[i].pose = views[i].pose;
             projViews[i].fov = views[i].fov;
             projViews[i].subImage.swapchain = sc.handle;
@@ -360,7 +396,9 @@ void renderFrame(App& app) {
     ei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
     ei.layerCount = static_cast<uint32_t>(layers.size());
     ei.layers = layers.data();
-    xrEndFrame(app.session, &ei);
+    XrResult endResult = xrEndFrame(app.session, &ei);
+    if (XR_FAILED(endResult)) BB_LOGE("crashstage: frame %llu xrEndFrame failed result=%d", static_cast<unsigned long long>(frameNo), (int)endResult);
+    else if (traceFrame) BB_LOGI("crashstage: frame %llu submitted layers=%u", static_cast<unsigned long long>(frameNo), ei.layerCount);
 }
 
 bool readAsset(android_app* a, const char* name, std::string& out) {
@@ -380,8 +418,8 @@ bool readFile(const std::string& path, std::string& out) {
     return true;
 }
 
-void setupEngine(App& app) {
-    BB_LOGI("startup: engine setup begin");
+bool setupEngine(App& app) {
+    BB_LOGI("crashstage: engine setup begin");
     android_app* a = app.android;
     std::string ext = a->activity->externalDataPath ? a->activity->externalDataPath : "";
     std::string obbDir = a->activity->obbPath ? a->activity->obbPath : "";
@@ -394,20 +432,34 @@ void setupEngine(App& app) {
     BB_LOGI("2014 assets: put main.1.com.roblox.client.obb in %s", obbDir.c_str());
 
     BB_LOGI("startup: asset sources configured (%s)", app.assets.empty() ? "no OBB/content source" : "content source available");
-    app.engine = std::make_unique<Engine>();
-    std::string xml, err;
-    if ((readFile(ext + "/place.rbxlx", xml) || readAsset(a, "places/place.rbxlx", xml)) && app.engine->loadPlaceXml(xml, err)) {
-        BB_LOGI("loaded place");
-    } else {
-        if (!err.empty()) BB_LOGE("place load failed: %s", err.c_str());
-        app.engine->loadDefaultPlace();
+    BB_LOGI("crashstage: Engine construction begin");
+    try {
+        app.engine = std::make_unique<Engine>();
+    } catch (const std::exception& e) {
+        BB_LOGE("crashstage: Engine construction failed: %s", e.what());
+        return false;
+    } catch (...) {
+        BB_LOGE("crashstage: Engine construction failed: unknown exception");
+        return false;
     }
-    BB_LOGI("startup: place setup complete; starting engine");
+    BB_LOGI("crashstage: Engine construction complete");
+    std::string xml, err;
+    bool havePlace = readFile(ext + "/place.rbxlx", xml);
+    if (!havePlace) havePlace = readAsset(a, "places/place.rbxlx", xml);
+    BB_LOGI("crashstage: place input available=%d bytes=%zu", havePlace ? 1 : 0, xml.size());
+    if (havePlace) {
+        BB_LOGI("crashstage: place XML load begin");
+        if (app.engine->loadPlaceXml(xml, err)) BB_LOGI("crashstage: place XML load complete");
+        else { BB_LOGE("crashstage: place XML load failed: %s", err.c_str()); BB_LOGI("crashstage: default place fallback begin"); app.engine->loadDefaultPlace(); BB_LOGI("crashstage: default place fallback complete"); }
+    } else { BB_LOGI("crashstage: no place file; default place fallback begin"); app.engine->loadDefaultPlace(); BB_LOGI("crashstage: default place fallback complete"); }
+    BB_LOGI("crashstage: Engine::start begin");
     app.engine->start();
-    BB_LOGI("startup: engine started");
+    BB_LOGI("crashstage: Engine::start complete");
     std::string demo;
-    if (readAsset(a, "scripts/demo.lua", demo)) app.engine->scripts().runString(demo, "demo");
-    BB_LOGI("startup: engine setup complete");
+    if (readAsset(a, "scripts/demo.lua", demo)) { BB_LOGI("crashstage: demo Lua execution begin bytes=%zu", demo.size()); bool ok = app.engine->scripts().runString(demo, "demo"); BB_LOGI("crashstage: demo Lua execution returned ok=%d", ok ? 1 : 0); }
+    else BB_LOGI("crashstage: no demo Lua asset");
+    BB_LOGI("crashstage: engine setup complete");
+    return true;
 }
 
 void handleCmd(android_app* a, int32_t cmd) {
@@ -419,12 +471,18 @@ void handleCmd(android_app* a, int32_t cmd) {
 }  // namespace
 
 void android_main(android_app* a) {
+    if (a && a->activity && a->activity->internalDataPath) setLogFilePath(std::string(a->activity->internalDataPath) + "/crashlog.txt");
     BB_LOGI("startup: NativeActivity android_main entered");
+    BB_LOGI("diagnostics: persistent log path=%s/crashlog.txt", a->activity->internalDataPath ? a->activity->internalDataPath : "unavailable");
     App app;
     app.android = a;
     a->userData = &app;
     a->onAppCmd = handleCmd;
-    setupEngine(app);
+    if (!setupEngine(app)) {
+        BB_LOGE("startup: engine setup failed; stopping activity safely");
+        ANativeActivity_finish(a->activity);
+        return;
+    }
     BB_LOGI("startup: entering OpenXR initialization");
     if (!initXr(app)) {
         BB_LOGE("OpenXR initialisation failed; this build needs a Quest/OpenXR runtime");

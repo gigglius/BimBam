@@ -148,19 +148,28 @@ struct Loader {
 }  // namespace
 
 bool loadPlaceXml(DataModel& dm, const std::string& xml, std::string& error) {
+    BB_LOGI("crashstage: PlaceLoader XML parse begin bytes=%zu", xml.size());
     pugi::xml_document doc;
     auto res = doc.load_buffer(xml.data(), xml.size());
     if (!res) {
         error = std::string("XML parse error: ") + res.description();
+        BB_LOGE("crashstage: PlaceLoader XML parse failed: %s", error.c_str());
         return false;
     }
     auto root = doc.child("roblox");
     if (!root) {
         error = "Not a Roblox XML file (binary .rbxl is not supported yet; re-save as .rbxlx)";
+        BB_LOGE("crashstage: PlaceLoader root missing");
         return false;
     }
     Loader loader;
-    for (auto item : root.children("Item")) loader.loadItem(item, dm, nullptr, true);
+    size_t topLevelCount = 0;
+    for (auto item : root.children("Item")) {
+        ++topLevelCount;
+        BB_LOGI("crashstage: PlaceLoader top-level item=%zu class=%s", topLevelCount, item.attribute("class").as_string("unknown"));
+        loader.loadItem(item, dm, nullptr, true);
+    }
+    BB_LOGI("crashstage: PlaceLoader object tree built topLevel=%zu references=%zu", topLevelCount, loader.refs.size());
     for (auto& r : loader.refs) {
         auto it = loader.byRef.find(r.referent);
         if (it == loader.byRef.end()) continue;
@@ -168,6 +177,7 @@ bool loadPlaceXml(DataModel& dm, const std::string& xml, std::string& error) {
         else if (!r.target->setProperty(r.prop, it->second)) r.target->attrs[r.prop] = it->second;
     }
     dm.workspace = dm.getService("Workspace");
+    BB_LOGI("crashstage: PlaceLoader complete topLevel=%zu", topLevelCount);
     return true;
 }
 

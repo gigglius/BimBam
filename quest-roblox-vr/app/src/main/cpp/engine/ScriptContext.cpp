@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstring>
 #include <new>
+#include <stdexcept>
 
 #include "../third_party/lua51/lauxlib.h"
 #include "../third_party/lua51/lua.h"
@@ -766,13 +767,20 @@ methods.waitForChild = waitForChild
 // ------------------------------------------------------------- ScriptContext
 
 ScriptContext::ScriptContext(DataModel& dm, ScriptHost& host) : dm_(dm), host_(host) {
-    g_ctx = this;
+    BB_LOGI("crashstage: ScriptContext Lua state allocation begin");
     L_ = luaL_newstate();
+    if (!L_) {
+        BB_LOGE("crashstage: ScriptContext Lua state allocation failed (out of memory)");
+        throw std::runtime_error("Lua state allocation failed");
+    }
+    g_ctx = this;
+    BB_LOGI("crashstage: ScriptContext Lua state allocation complete");
     lua_State* L = L_;
     luaopen_base(L);
     luaopen_table(L);
     luaopen_string(L);
     luaopen_math(L);
+    BB_LOGI("crashstage: ScriptContext standard Lua libraries registered");
     // Do not expose Lua's debug library to imported place scripts.
     lua_settop(L, 0);
     lua_pushcfunction(L, luaopen_os);
@@ -784,6 +792,7 @@ ScriptContext::ScriptContext(DataModel& dm, ScriptHost& host) : dm_(dm), host_(h
         lua_setfield(L, -2, f);
     }
     lua_setglobal(L, "os");
+    BB_LOGI("crashstage: ScriptContext restricted os table registered");
     lua_settop(L, 0);
     // Scripts are source-only and cannot introspect/change their environments or
     // load arbitrary chunks. The host uses the C API directly for trusted chunks.
@@ -798,6 +807,7 @@ ScriptContext::ScriptContext(DataModel& dm, ScriptHost& host) : dm_(dm), host_(h
     lua_setfield(L, -2, "__mode");
     lua_setmetatable(L, -2);
     lua_setfield(L, LUA_REGISTRYINDEX, CACHE_KEY);
+    BB_LOGI("crashstage: ScriptContext instance cache registered");
 
     newMeta(L, MT_INSTANCE, inst_index, inst_tostring, inst_eq, gcUD<InstanceRef>);
     lua_pushcfunction(L, inst_newindex); lua_setfield(L, -2, "__newindex");
@@ -815,6 +825,7 @@ ScriptContext::ScriptContext(DataModel& dm, ScriptHost& host) : dm_(dm), host_(h
     newMeta(L, MT_SIGNAL, sig_index, sig_tostring, nullptr, gcUD<SignalUD>); lua_pop(L, 1);
     newMeta(L, MT_CONNECTION, conn_index, nullptr, nullptr, gcUD<std::shared_ptr<Connection>>); lua_pop(L, 1);
     newMeta(L, MT_RAY, ray_index, nullptr, nullptr, nullptr); lua_pop(L, 1);
+    BB_LOGI("crashstage: ScriptContext userdata metatables registered");
 
     // Instance methods (with 2014-era lowercase aliases).
     lua_newtable(L);
@@ -865,6 +876,7 @@ ScriptContext::ScriptContext(DataModel& dm, ScriptHost& host) : dm_(dm), host_(h
     setfn(L, "Connect", sig_connect);
     lua_pushvalue(L, -1);
     lua_setfield(L, LUA_REGISTRYINDEX, SIGMETHODS_KEY);
+    BB_LOGI("crashstage: ScriptContext Instance methods and signal methods registered");
 
     // Globals
     lua_pushcfunction(L, g_wait); lua_setglobal(L, "wait");
@@ -903,6 +915,7 @@ ScriptContext::ScriptContext(DataModel& dm, ScriptHost& host) : dm_(dm), host_(h
     auto ws = dm_.getService("Workspace");
     pushInstance(L, ws); lua_setglobal(L, "workspace");
     pushInstance(L, ws); lua_setglobal(L, "Workspace");
+    BB_LOGI("crashstage: ScriptContext Roblox globals registered");
 
     if (luaL_loadbuffer(L, kPrelude, std::strlen(kPrelude), "=prelude") != 0) {
         BB_LOGE("prelude: %s", lua_tostring(L, -1));
@@ -913,12 +926,14 @@ ScriptContext::ScriptContext(DataModel& dm, ScriptHost& host) : dm_(dm), host_(h
         if (lua_pcall(L, 2, 0, 0) != 0) { BB_LOGE("prelude: %s", lua_tostring(L, -1)); lua_pop(L, 1); }
     }
     lua_settop(L, 0);
+    BB_LOGI("crashstage: ScriptContext prelude complete");
 
     Signal::luaDispatcher = [this](Connection& c, const Args& args) { dispatch(c.luaRef, args); };
     Signal::luaReleaser = [this](Connection& c) {
         luaL_unref(L_, LUA_REGISTRYINDEX, c.luaRef);
         c.luaRef = -2;
     };
+    BB_LOGI("crashstage: ScriptContext signal callbacks registered");
 }
 
 ScriptContext::~ScriptContext() {
@@ -942,14 +957,18 @@ bool ScriptContext::shouldRun(const ScriptInstance& s) const {
 }
 
 void ScriptContext::startScriptsIn(Instance& root) {
+    BB_LOGI("crashstage: Lua script scan begin root=%s", root.fullName().c_str());
     std::vector<InstanceRef> all{root.ref()};
     root.collectDescendants(all);
+    size_t eligible = 0;
     for (auto& i : all)
         if (auto* s = dynamic_cast<ScriptInstance*>(i.get()))
-            if (shouldRun(*s)) startScript(*s);
+            if (shouldRun(*s)) { ++eligible; startScript(*s); }
+    BB_LOGI("crashstage: Lua script scan complete descendants=%zu eligible=%zu", all.size(), eligible);
 }
 
 void ScriptContext::startScript(ScriptInstance& script) {
+    BB_LOGI("crashstage: Lua script begin name=%s bytes=%zu", script.fullName().c_str(), script.source.size());
     script.started = true;
     if (isBinaryLuaChunk(script.source)) {
         emit(2, "binary Lua bytecode is disabled for place scripts: " + script.fullName());
@@ -960,6 +979,7 @@ void ScriptContext::startScript(ScriptInstance& script) {
     int threadRef = luaL_ref(L, LUA_REGISTRYINDEX);
     std::string chunk = "=" + script.fullName();
     if (luaL_loadbuffer(co, script.source.data(), script.source.size(), chunk.c_str()) != 0) {
+        BB_LOGE("crashstage: Lua compile failed script=%s error=%s", script.fullName().c_str(), lua_tostring(co, -1) ? lua_tostring(co, -1) : "unknown");
         emit(2, lua_tostring(co, -1));
         luaL_unref(L, LUA_REGISTRYINDEX, threadRef);
         return;
@@ -972,13 +992,16 @@ void ScriptContext::startScript(ScriptInstance& script) {
     lua_setfield(co, -2, "__index");
     lua_setmetatable(co, -2);
     lua_setfenv(co, -2);
+    BB_LOGI("crashstage: Lua script execute begin name=%s", script.fullName().c_str());
     resume(co, 0, threadRef);
+    BB_LOGI("crashstage: Lua script initial resume returned name=%s", script.fullName().c_str());
 }
 
 void ScriptContext::resume(lua_State* co, int nargs, int threadRef) {
     int status = lua_resume(co, nargs);
     if (status != 0 && status != LUA_YIELD) {
         std::string msg = lua_tostring(co, -1) ? lua_tostring(co, -1) : "error";
+        BB_LOGE("crashstage: Lua coroutine failed status=%d error=%s", status, msg.c_str());
         // The debug library is deliberately unavailable to untrusted place code.
         emit(2, msg);
     }
@@ -1036,6 +1059,7 @@ void ScriptContext::step() {
 }
 
 bool ScriptContext::runString(const std::string& code, const std::string& chunkName) {
+    BB_LOGI("crashstage: Lua runString begin chunk=%s bytes=%zu", chunkName.c_str(), code.size());
     if (isBinaryLuaChunk(code)) {
         emit(2, "binary Lua bytecode is disabled");
         return false;
@@ -1043,12 +1067,13 @@ bool ScriptContext::runString(const std::string& code, const std::string& chunkN
     lua_State* co = lua_newthread(L_);
     int threadRef = luaL_ref(L_, LUA_REGISTRYINDEX);
     if (luaL_loadbuffer(co, code.data(), code.size(), ("=" + chunkName).c_str()) != 0) {
+        BB_LOGE("crashstage: Lua runString compile failed chunk=%s error=%s", chunkName.c_str(), lua_tostring(co, -1) ? lua_tostring(co, -1) : "unknown");
         emit(2, lua_tostring(co, -1));
         luaL_unref(L_, LUA_REGISTRYINDEX, threadRef);
         return false;
     }
     resume(co, 0, threadRef);
-    return true;
-}
+    BB_LOGI("crashstage: Lua runString returned chunk=%s", chunkName.c_str());
+    return true;}
 
 }  // namespace bb
