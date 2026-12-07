@@ -36,7 +36,7 @@ end)</ProtectedString></Properties></Item>
 </roblox>)";
     std::string err;
     e.loadDefaultPlace();
-    CHECK(e.loadPlaceXml(xml, err));
+    CHECK(e.loadPlaceXml(xml, err, false));
     e.start();
     e.scripts().runString(R"(
 local doomed = Instance.new("Part", workspace)

@@ -43,7 +43,7 @@ Engine::~Engine() {
     scripts_.reset();
 }
 
-bool Engine::loadPlaceXml(const std::string& xml, std::string& err) { return bb::loadPlaceXml(*dm_, xml, err); }
+bool Engine::loadPlaceXml(const std::string& xml, std::string& err, bool disableScripts) { return bb::loadPlaceXml(*dm_, xml, err, disableScripts); }
 
 void Engine::loadDefaultPlace() {
     auto ws = dm_->getService("Workspace");

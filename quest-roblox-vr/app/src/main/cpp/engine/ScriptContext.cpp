@@ -1,6 +1,7 @@
 #include "ScriptContext.h"
 
 #include <chrono>
+#include <ctime>
 #include <cstring>
 #include <new>
 #include <stdexcept>
@@ -680,6 +681,35 @@ int g_delay(lua_State* L) {
     g_ctx->scheduleCall(luaL_ref(L, LUA_REGISTRYINDEX), t);
     return 0;
 }
+int os_time(lua_State* L) {
+    lua_pushnumber(L, static_cast<lua_Number>(std::time(nullptr)));
+    return 1;
+}
+int os_clock(lua_State* L) {
+    lua_pushnumber(L, static_cast<lua_Number>(std::clock()) / CLOCKS_PER_SEC);
+    return 1;
+}
+int os_difftime(lua_State* L) {
+    lua_pushnumber(L, std::difftime(static_cast<std::time_t>(luaL_checknumber(L, 1)),
+                                    static_cast<std::time_t>(luaL_checknumber(L, 2))));
+    return 1;
+}
+int os_date(lua_State* L) {
+    const char* format = luaL_optstring(L, 1, "%c");
+    std::time_t value = static_cast<std::time_t>(luaL_optnumber(L, 2, std::time(nullptr)));
+    std::tm tmValue{};
+#if defined(_WIN32)
+    localtime_s(&tmValue, &value);
+#else
+    localtime_r(&value, &tmValue);
+#endif
+    char buffer[256];
+    size_t length = std::strftime(buffer, sizeof(buffer), format, &tmValue);
+    if (length == 0) return luaL_error(L, "os.date format is invalid or too long");
+    lua_pushlstring(L, buffer, length);
+    return 1;
+}
+
 int g_tick(lua_State* L) {
     using namespace std::chrono;
     lua_pushnumber(L, duration_cast<microseconds>(system_clock::now().time_since_epoch()).count() / 1e6);
@@ -781,19 +811,17 @@ ScriptContext::ScriptContext(DataModel& dm, ScriptHost& host) : dm_(dm), host_(h
     luaopen_string(L);
     luaopen_math(L);
     BB_LOGI("crashstage: ScriptContext standard Lua libraries registered");
-    // Do not expose Lua's debug library to imported place scripts.
+    // Do not call luaopen_os here: Lua 5.1's full OS library exposes process,
+    // filesystem and locale functions and is not safe/portable for Quest. Build
+    // the tiny allow-listed subset directly instead.
     lua_settop(L, 0);
-    lua_pushcfunction(L, luaopen_os);
-    lua_call(L, 0, 1);
-    // Keep only os.time / os.clock / os.date like the Roblox sandbox.
     lua_newtable(L);
-    for (const char* f : {"time", "clock", "date", "difftime"}) {
-        lua_getfield(L, -2, f);
-        lua_setfield(L, -2, f);
-    }
+    setfn(L, "time", os_time);
+    setfn(L, "clock", os_clock);
+    setfn(L, "date", os_date);
+    setfn(L, "difftime", os_difftime);
     lua_setglobal(L, "os");
-    BB_LOGI("crashstage: ScriptContext restricted os table registered");
-    lua_settop(L, 0);
+    BB_LOGI("crashstage: ScriptContext restricted os table registered (native safe wrappers)");
     // Scripts are source-only and cannot introspect/change their environments or
     // load arbitrary chunks. The host uses the C API directly for trusted chunks.
     for (const char* name : {"debug", "dofile", "loadfile", "load", "loadstring", "getfenv", "setfenv"}) {
