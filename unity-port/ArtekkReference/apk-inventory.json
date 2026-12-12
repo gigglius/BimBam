@@ -1,0 +1,6 @@
+{
+  "source": "Artekk 0.4.4.apk",
+  "apk_size_bytes": 236947314,
+  "entry_count": 427,
+  "inventory_note": "Full per-entry SHA-256 inventory is generated locally alongside the uploaded APK; use tools/import_artekk_reference.py to generate an exact extraction report."
+}
