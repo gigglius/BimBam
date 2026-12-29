@@ -66,6 +66,25 @@ public class MainActivity extends Activity {
         render();
     }
 
+    @Override protected void onResume() {
+        super.onResume();
+        try {
+            boolean started = VrRuntimeProbe.nativeStartSession(this);
+            Log.i("BimBamOpenXR", "OpenXR session worker start requested: " + started);
+        } catch (UnsatisfiedLinkError error) {
+            Log.e("BimBamOpenXR", "Native OpenXR bridge unavailable", error);
+        }
+    }
+
+    @Override protected void onPause() {
+        try {
+            VrRuntimeProbe.nativeStopSession();
+        } catch (UnsatisfiedLinkError error) {
+            Log.e("BimBamOpenXR", "Native OpenXR bridge unavailable during pause", error);
+        }
+        super.onPause();
+    }
+
     private void render() {
         FrameLayout root = new FrameLayout(this);
         // Temporary blue field. The city background and menu artwork are deliberately
