@@ -50,7 +50,6 @@ add_custom_target(bimbam_diagnostic_shaders
 )
 
 add_library(bimbam_vr_bridge SHARED
-    VrRuntimeProbe.cpp
     OpenXrSession.cpp
     "${DIAG_SHADER_DIR}/diag_vert.h"
     "${DIAG_SHADER_DIR}/diag_frag.h"
