@@ -4,8 +4,12 @@
 #include <openxr/openxr_platform.h>
 #include <vulkan/vulkan.h>
 #include <stdint.h>
-namespace vert_shader { #include "diag_vert.h" }
-namespace frag_shader { #include "diag_frag.h" }
+namespace vert_shader {
+#include "diag_vert.h"
+}
+namespace frag_shader {
+#include "diag_frag.h"
+}
 #include <android/log.h>
 #include <jni.h>
 #include <algorithm>
