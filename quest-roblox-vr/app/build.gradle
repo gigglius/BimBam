@@ -5,6 +5,7 @@ plugins {
 android {
     namespace 'com.gigglius.robloxvr'
     compileSdk 35
+    ndkVersion '27.2.12479018'
 
     defaultConfig {
         applicationId 'com.gigglius.robloxvr'
@@ -12,7 +13,6 @@ android {
         targetSdk 32
         versionCode 1
         versionName '0.1'
-        ndkVersion '27.2.12479018'
 
         // Quest 3 is a 64-bit Android target. Keep the platform bridge
         // isolated from the legacy 32-bit Roblox engine recovery.
