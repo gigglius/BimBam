@@ -1,7 +1,6 @@
 #version 450
 layout(push_constant) uniform DiagnosticPush {
-    float eyeShift;
-    vec3 tint;
+    vec4 parameters;
 } pc;
 layout(location = 0) out vec3 vertexColor;
 void main() {
@@ -11,7 +10,7 @@ void main() {
         vec2( 0.00,  0.42)
     );
     vec2 position = positions[gl_VertexIndex];
-    position.x += pc.eyeShift;
+    position.x += pc.parameters.x;
     gl_Position = vec4(position, 0.35, 1.0);
-    vertexColor = pc.tint;
+    vertexColor = pc.parameters.yzw;
 }
