@@ -3,6 +3,9 @@
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
 #include <vulkan/vulkan.h>
+#include <stdint.h>
+namespace vert_shader { #include "diag_vert.h" }
+namespace frag_shader { #include "diag_frag.h" }
 #include <android/log.h>
 #include <jni.h>
 #include <algorithm>
@@ -63,6 +66,8 @@ struct Eye {
     XrSwapchain swapchain{XR_NULL_HANDLE};
     uint32_t width{0}, height{0};
     std::vector<XrSwapchainImageVulkanKHR> images;
+    std::vector<VkImageView> imageViews;
+    std::vector<VkFramebuffer> framebuffers;
 };
 
 struct Runtime {
@@ -82,6 +87,10 @@ struct Runtime {
     VkCommandPool commandPool{VK_NULL_HANDLE};
     VkCommandBuffer commands[2]{};
     VkFence fence{VK_NULL_HANDLE};
+    VkFormat swapFormat{VK_FORMAT_UNDEFINED};
+    VkRenderPass renderPass{VK_NULL_HANDLE};
+    VkPipelineLayout pipelineLayout{VK_NULL_HANDLE};
+    VkPipeline pipeline{VK_NULL_HANDLE};
     Eye eyes[2];
     XrView views[2]{{XR_TYPE_VIEW}, {XR_TYPE_VIEW}};
     XrViewConfigurationView viewConfig[2]{
@@ -305,14 +314,14 @@ bool Runtime::createSwapchains() {
             format = candidate; break;
         }
     if (!format) { LOGE("No supported RGBA/BGRA 8-bit swapchain format"); return false; }
+    swapFormat = static_cast<VkFormat>(format);
 
     for (int eye = 0; eye < 2; ++eye) {
         Eye& e = eyes[eye];
         e.width = viewConfig[eye].recommendedImageRectWidth;
         e.height = viewConfig[eye].recommendedImageRectHeight;
         XrSwapchainCreateInfo ci{XR_TYPE_SWAPCHAIN_CREATE_INFO};
-        ci.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT |
-                        XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
+        ci.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
         ci.format = format;
         ci.sampleCount = 1;
         ci.width = e.width;
@@ -332,7 +341,135 @@ bool Runtime::createSwapchains() {
             reinterpret_cast<XrSwapchainImageBaseHeader*>(e.images.data())),
             "enumerate Vulkan swapchain images")) return false;
     }
-    LOGI("Created independent left and right eye swapchains");
+    VkAttachmentDescription attachment{};
+    attachment.format = swapFormat;
+    attachment.samples = VK_SAMPLE_COUNT_1_BIT;
+    attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    attachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    attachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    attachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    attachment.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    VkAttachmentReference colorRef{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    VkSubpassDescription subpass{};
+    subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    subpass.colorAttachmentCount = 1;
+    subpass.pColorAttachments = &colorRef;
+    VkRenderPassCreateInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+    rp.attachmentCount = 1;
+    rp.pAttachments = &attachment;
+    rp.subpassCount = 1;
+    rp.pSubpasses = &subpass;
+    if (!vkOk(vkCreateRenderPass(device, &rp, nullptr, &renderPass),
+              "create diagnostic render pass")) return false;
+
+    for (auto& eye : eyes) {
+        eye.imageViews.resize(eye.images.size());
+        eye.framebuffers.resize(eye.images.size());
+        for (size_t i = 0; i < eye.images.size(); ++i) {
+            VkImageViewCreateInfo iv{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+            iv.image = eye.images[i].image;
+            iv.viewType = VK_IMAGE_VIEW_TYPE_2D;
+            iv.format = swapFormat;
+            iv.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            if (!vkOk(vkCreateImageView(device, &iv, nullptr, &eye.imageViews[i]),
+                      "create eye image view")) return false;
+            VkFramebufferCreateInfo fb{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+            fb.renderPass = renderPass;
+            fb.attachmentCount = 1;
+            fb.pAttachments = &eye.imageViews[i];
+            fb.width = eye.width;
+            fb.height = eye.height;
+            fb.layers = 1;
+            if (!vkOk(vkCreateFramebuffer(device, &fb, nullptr, &eye.framebuffers[i]),
+                      "create eye framebuffer")) return false;
+        }
+    }
+
+    VkShaderModuleCreateInfo sm{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    sm.codeSize = sizeof(vert_shader::shader);
+    sm.pCode = vert_shader::shader;
+    VkShaderModule vert = VK_NULL_HANDLE, frag = VK_NULL_HANDLE;
+    if (!vkOk(vkCreateShaderModule(device, &sm, nullptr, &vert),
+              "create diagnostic vertex shader")) return false;
+    sm.codeSize = sizeof(frag_shader::shader);
+    sm.pCode = frag_shader::shader;
+    if (!vkOk(vkCreateShaderModule(device, &sm, nullptr, &frag),
+              "create diagnostic fragment shader")) {
+        vkDestroyShaderModule(device, vert, nullptr);
+        return false;
+    }
+
+    VkPushConstantRange push{};
+    push.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+    push.offset = 0;
+    push.size = sizeof(float) * 4;
+    VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    pl.pushConstantRangeCount = 1;
+    pl.pPushConstantRanges = &push;
+    bool pipelineOk = vkOk(vkCreatePipelineLayout(device, &pl, nullptr,
+        &pipelineLayout), "create diagnostic pipeline layout");
+
+    VkPipelineShaderStageCreateInfo stages[2]{};
+    stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+    stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+    stages[0].module = vert;
+    stages[0].pName = "main";
+    stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+    stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+    stages[1].module = frag;
+    stages[1].pName = "main";
+    VkPipelineVertexInputStateCreateInfo vertexInput{
+        VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo assembly{
+        VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+    assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    VkPipelineViewportStateCreateInfo viewport{
+        VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+    viewport.viewportCount = 1;
+    viewport.scissorCount = 1;
+    VkPipelineRasterizationStateCreateInfo raster{
+        VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+    raster.polygonMode = VK_POLYGON_MODE_FILL;
+    raster.cullMode = VK_CULL_MODE_NONE;
+    raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+    raster.lineWidth = 1.f;
+    VkPipelineMultisampleStateCreateInfo ms{
+        VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+    ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    VkPipelineColorBlendAttachmentState blendAttachment{};
+    blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT |
+        VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    VkPipelineColorBlendStateCreateInfo blend{
+        VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    blend.attachmentCount = 1;
+    blend.pAttachments = &blendAttachment;
+    VkDynamicState dynamicStates[] = {VK_DYNAMIC_STATE_VIEWPORT,
+                                      VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dynamic{
+        VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+    dynamic.dynamicStateCount = 2;
+    dynamic.pDynamicStates = dynamicStates;
+    VkGraphicsPipelineCreateInfo gp{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+    gp.stageCount = 2;
+    gp.pStages = stages;
+    gp.pVertexInputState = &vertexInput;
+    gp.pInputAssemblyState = &assembly;
+    gp.pViewportState = &viewport;
+    gp.pRasterizationState = &raster;
+    gp.pMultisampleState = &ms;
+    gp.pColorBlendState = &blend;
+    gp.pDynamicState = &dynamic;
+    gp.layout = pipelineLayout;
+    gp.renderPass = renderPass;
+    gp.subpass = 0;
+    pipelineOk = pipelineOk && vkOk(vkCreateGraphicsPipelines(device,
+        VK_NULL_HANDLE, 1, &gp, nullptr, &pipeline), "create diagnostic graphics pipeline");
+    vkDestroyShaderModule(device, vert, nullptr);
+    vkDestroyShaderModule(device, frag, nullptr);
+    if (!pipelineOk) return false;
+
+    LOGI("Created independent eye swapchains and Vulkan stereo triangle diagnostic");
     return true;
 }
 
@@ -511,48 +648,42 @@ void Runtime::frame() {
             VkCommandBufferBeginInfo cb{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
             cb.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
             vkBeginCommandBuffer(cmd, &cb);
-            VkImage image = e.images[imageIndex].image;
-            VkImageMemoryBarrier toTransfer{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-            toTransfer.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-            toTransfer.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-            toTransfer.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            toTransfer.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            toTransfer.image = image;
-            toTransfer.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
-            toTransfer.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-                VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1,
-                &toTransfer);
-            // Different left/right colors make eye routing immediately visible.
-            VkClearColorValue color{};
-            color.float32[0] = eye == 0 ? 0.08f : 0.34f;
-            color.float32[1] = eye == 0 ? 0.30f : 0.08f;
-            color.float32[2] = eye == 0 ? 0.62f : 0.18f;
-            color.float32[3] = 1.f;
-            VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
-            vkCmdClearColorImage(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                 &color, 1, &range);
-            VkImageMemoryBarrier toColor{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-            toColor.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-            toColor.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
-                                    VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-            toColor.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-            toColor.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-            toColor.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            toColor.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            toColor.image = image;
-            toColor.subresourceRange = range;
-            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr,
-                0, nullptr, 1, &toColor);
+            VkClearValue clear{};
+            clear.color.float32[0] = 0.015f;
+            clear.color.float32[1] = 0.025f;
+            clear.color.float32[2] = 0.055f;
+            clear.color.float32[3] = 1.f;
+            VkRenderPassBeginInfo render{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+            render.renderPass = renderPass;
+            render.framebuffer = e.framebuffers[imageIndex];
+            render.renderArea.extent = {e.width, e.height};
+            render.clearValueCount = 1;
+            render.pClearValues = &clear;
+            vkCmdBeginRenderPass(cmd, &render, VK_SUBPASS_CONTENTS_INLINE);
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+            VkViewport vp{0.f, 0.f, static_cast<float>(e.width),
+                          static_cast<float>(e.height), 0.f, 1.f};
+            VkRect2D scissor{{0, 0}, {e.width, e.height}};
+            vkCmdSetViewport(cmd, 0, 1, &vp);
+            vkCmdSetScissor(cmd, 0, 1, &scissor);
+            const float push[4] = {
+                eye == 0 ? -0.10f : 0.10f,
+                eye == 0 ? 0.15f : 0.95f,
+                eye == 0 ? 0.80f : 0.24f,
+                eye == 0 ? 1.00f : 0.12f
+            };
+            vkCmdPushConstants(cmd, pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT,
+                               0, sizeof(push), push);
+            vkCmdDraw(cmd, 3, 1, 0, 0);
+            vkCmdEndRenderPass(cmd);
             vkEndCommandBuffer(cmd);
             vkResetFences(device, 1, &fence);
             VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
             submit.commandBufferCount = 1;
             submit.pCommandBuffers = &cmd;
-            if (!vkOk(vkQueueSubmit(queue, 1, &submit, fence), "submit eye clear") ||
+            if (!vkOk(vkQueueSubmit(queue, 1, &submit, fence), "submit eye render") ||
                 !vkOk(vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX),
-                      "wait eye clear")) good = false;
+                      "wait eye render")) good = false;
             XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
             if (!xrOk(xrReleaseSwapchainImage(e.swapchain, &release),
                       "release eye image")) good = false;
@@ -610,6 +741,17 @@ void Runtime::run() {
 
 void Runtime::shutdown() {
     if (device) vkDeviceWaitIdle(device);
+    if (device) {
+        for (auto& eye : eyes) {
+            for (VkFramebuffer fb : eye.framebuffers)
+                if (fb) vkDestroyFramebuffer(device, fb, nullptr);
+            for (VkImageView view : eye.imageViews)
+                if (view) vkDestroyImageView(device, view, nullptr);
+        }
+        if (pipeline) vkDestroyPipeline(device, pipeline, nullptr);
+        if (pipelineLayout) vkDestroyPipelineLayout(device, pipelineLayout, nullptr);
+        if (renderPass) vkDestroyRenderPass(device, renderPass, nullptr);
+    }
     for (auto& eye : eyes)
         if (eye.swapchain) xrDestroySwapchain(eye.swapchain);
     for (auto& space : gripSpaces) if (space) xrDestroySpace(space);
