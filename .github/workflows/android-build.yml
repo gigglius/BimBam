@@ -15,8 +15,13 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Import original 2014 dashboard artwork
-        run: unzip -o BimBam_2014_dashboard_import.zip -d .
+      - name: Import original 2014 dashboard artwork when archive is present
+        run: |
+          if [ -f BimBam_2014_dashboard_import.zip ]; then
+            unzip -o BimBam_2014_dashboard_import.zip -d .
+          else
+            echo "Dashboard import archive not present; continuing with tracked assets."
+          fi
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
