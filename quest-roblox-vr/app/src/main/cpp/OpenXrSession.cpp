@@ -92,6 +92,7 @@ struct Runtime {
     VkCommandBuffer commands[2]{};
     VkFence fence{VK_NULL_HANDLE};
     VkFormat swapFormat{VK_FORMAT_UNDEFINED};
+    uint32_t vulkanApiVersion{VK_API_VERSION_1_0};
     VkRenderPass renderPass{VK_NULL_HANDLE};
     VkPipelineLayout pipelineLayout{VK_NULL_HANDLE};
     VkPipeline pipeline{VK_NULL_HANDLE};
@@ -164,6 +165,11 @@ bool Runtime::initialize() {
     XrVulkanGraphicsRequirementsKHR req{XR_TYPE_VULKAN_GRAPHICS_REQUIREMENTS_KHR};
     if (!xrOk(getRequirements(instance, system, &req),
               "xrGetVulkanGraphicsRequirementsKHR")) return false;
+    if (req.minApiVersionSupported > req.maxApiVersionSupported) {
+        LOGE("Runtime returned invalid Vulkan API version range");
+        return false;
+    }
+    vulkanApiVersion = static_cast<uint32_t>(req.minApiVersionSupported);
     LOGI("Runtime Vulkan API range %u.%u.%u..%u.%u.%u",
         XR_VERSION_MAJOR(req.minApiVersionSupported),
         XR_VERSION_MINOR(req.minApiVersionSupported),
@@ -232,7 +238,18 @@ bool Runtime::createVulkan() {
     app.applicationVersion = 1;
     app.pEngineName = "BimBam";
     app.engineVersion = 1;
-    app.apiVersion = VK_API_VERSION_1_0;
+    uint32_t loaderVersion = VK_API_VERSION_1_0;
+    auto enumerateVersion = reinterpret_cast<PFN_vkEnumerateInstanceVersion>(
+        vkGetInstanceProcAddr(VK_NULL_HANDLE, "vkEnumerateInstanceVersion"));
+    if (enumerateVersion) enumerateVersion(&loaderVersion);
+    if (vulkanApiVersion > loaderVersion) {
+        LOGE("Runtime requires Vulkan API %u.%u.%u but loader supports %u.%u.%u",
+            VK_VERSION_MAJOR(vulkanApiVersion), VK_VERSION_MINOR(vulkanApiVersion),
+            VK_VERSION_PATCH(vulkanApiVersion), VK_VERSION_MAJOR(loaderVersion),
+            VK_VERSION_MINOR(loaderVersion), VK_VERSION_PATCH(loaderVersion));
+        return false;
+    }
+    app.apiVersion = vulkanApiVersion;
     VkInstanceCreateInfo vi{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     vi.pApplicationInfo = &app;
     vi.enabledExtensionCount = static_cast<uint32_t>(instanceNames.size());
