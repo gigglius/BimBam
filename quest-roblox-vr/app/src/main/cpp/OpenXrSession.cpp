@@ -500,9 +500,9 @@ bool Runtime::createInput() {
     };
     for (int h = 0; h < 2; ++h) {
         if (!action(h == 0 ? "left_grip_pose" : "right_grip_pose",
-                    XR_ACTION_TYPE_POSE_INPUT, &gripPose[h]) ||
+                    XR_ACTION_TYPE_POSE_INPUT, &gripPose[h], true) ||
             !action(h == 0 ? "left_aim_pose" : "right_aim_pose",
-                    XR_ACTION_TYPE_POSE_INPUT, &aimPose[h]) ||
+                    XR_ACTION_TYPE_POSE_INPUT, &aimPose[h], true) ||
             !action(h == 0 ? "left_thumbstick" : "right_thumbstick",
                     XR_ACTION_TYPE_VECTOR2F_INPUT, &stick[h])) return false;
     }
