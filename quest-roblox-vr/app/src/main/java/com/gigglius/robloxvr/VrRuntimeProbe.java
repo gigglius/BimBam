@@ -1,11 +1,10 @@
 package com.gigglius.robloxvr;
 
+import android.app.Activity;
+
 /**
- * Small native preflight for the Quest OpenXR loader.
- *
- * This class intentionally does not start a session. It lets the Android
- * shell report whether the packaged/device loader and its entry point exist
- * before the independent OpenXR session implementation is added.
+ * Native Quest OpenXR/Vulkan platform entry points.
+ * The session is independent of the legacy Roblox 2014 engine.
  */
 public final class VrRuntimeProbe {
     static {
@@ -15,4 +14,6 @@ public final class VrRuntimeProbe {
     private VrRuntimeProbe() {}
 
     public static native String nativeInspectOpenXrLoader();
+    public static native boolean nativeStartSession(Activity activity);
+    public static native void nativeStopSession();
 }
