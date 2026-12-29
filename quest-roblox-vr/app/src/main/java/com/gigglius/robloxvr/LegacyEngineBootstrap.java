@@ -48,6 +48,15 @@ public final class LegacyEngineBootstrap {
                 .append(obb.isFile() ? obb.getAbsolutePath() : "missing")
                 .append('\n');
 
+        try {
+            report.append("OpenXR platform preflight: ")
+                    .append(VrRuntimeProbe.nativeInspectOpenXrLoader())
+                    .append('\n');
+        } catch (UnsatisfiedLinkError error) {
+            report.append("OpenXR platform preflight: native bridge unavailable (")
+                    .append(error.getMessage()).append(")\n");
+        }
+
         if (!arm32Supported) {
             report.append("BLOCKED: the recovered engine is 32-bit ARM, ")
                     .append("but this device only supports 64-bit app binaries. ")
