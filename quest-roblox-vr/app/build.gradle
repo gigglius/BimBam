@@ -12,5 +12,24 @@ android {
         targetSdk 32
         versionCode 1
         versionName '0.1'
+
+        // Quest 3 is a 64-bit Android target. Keep the platform bridge
+        // isolated from the legacy 32-bit Roblox engine recovery.
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+
+        externalNativeBuild {
+            cmake {
+                cppFlags '-std=c++17'
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path file('src/main/cpp/CMakeLists.txt')
+            version '3.22.1'
+        }
     }
 }
