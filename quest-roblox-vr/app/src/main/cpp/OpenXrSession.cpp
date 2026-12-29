@@ -5,10 +5,14 @@
 #include <vulkan/vulkan.h>
 #include <stdint.h>
 namespace vert_shader {
+static const uint32_t shader[] =
 #include "diag_vert.h"
+;
 }
 namespace frag_shader {
+static const uint32_t shader[] =
 #include "diag_frag.h"
+;
 }
 #include <android/log.h>
 #include <jni.h>
