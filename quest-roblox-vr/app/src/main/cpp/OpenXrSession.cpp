@@ -5,6 +5,7 @@
 #include <vulkan/vulkan.h>
 #include <android/log.h>
 #include <jni.h>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstring>
@@ -456,6 +457,13 @@ void Runtime::frame() {
     uint32_t viewCount = 0;
     bool good = xrOk(xrLocateViews(session, &locate, &vs, 2, &viewCount, views),
                      "xrLocateViews") && viewCount == 2;
+
+    if (good && frameNumber % 120 == 0) {
+        const float headX = (views[0].pose.position.x + views[1].pose.position.x) * 0.5f;
+        const float headY = (views[0].pose.position.y + views[1].pose.position.y) * 0.5f;
+        const float headZ = (views[0].pose.position.z + views[1].pose.position.z) * 0.5f;
+        LOGI("Head/eye midpoint pose %.2f %.2f %.2f", headX, headY, headZ);
+    }
 
     if (good && inputReady) {
         XrActiveActionSet active{actionSet, XR_NULL_PATH};
