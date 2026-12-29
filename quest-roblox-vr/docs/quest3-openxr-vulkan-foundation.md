@@ -39,11 +39,11 @@ data is loaded by this platform layer.
 - The diagnostic triangle is a platform test pattern, not a Roblox scene.
   Its per-eye shift is deliberately diagnostic and is not the final
   head-pose-derived world camera projection.
-- Haptic actions are created and bound; no gameplay haptic events are sent
-  yet. Button and trigger action state is not yet exposed through a stable
-  engine-neutral public interface.
-- Runtime-reported Vulkan API limits are logged but not yet used to negotiate
-  a non-default Vulkan API version.
+- Haptic actions are created and bound, with a short test pulse on a face-button
+  press. Gameplay-specific haptic mapping is not implemented. Button and trigger
+  state is not yet exposed through a stable engine-neutral public interface.
+- The Vulkan instance API version is checked against the runtime-reported
+  minimum and the loader-supported version before instance creation.
 - No Quest 3 hardware result is claimed. GitHub Actions must first compile
   the native code; the instance, session, tracking, swapchains and visual
   stereo output still require headset testing.
