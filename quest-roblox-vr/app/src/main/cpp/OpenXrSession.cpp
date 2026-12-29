@@ -621,15 +621,33 @@ void Runtime::frame() {
                 get.action = trigger;
                 get.subactionPath = hands[h];
                 xrGetActionStateFloat(session, &get, &triggerState);
+                XrActionStateBoolean buttonState{XR_TYPE_ACTION_STATE_BOOLEAN};
+                get.action = faceButtons;
+                xrGetActionStateBoolean(session, &get, &buttonState);
                 XrSpaceLocation grip{XR_TYPE_SPACE_LOCATION};
+                XrSpaceLocation aim{XR_TYPE_SPACE_LOCATION};
                 xrLocateSpace(gripSpaces[h], local, fs.predictedDisplayTime, &grip);
+                xrLocateSpace(aimSpaces[h], local, fs.predictedDisplayTime, &aim);
                 if ((grip.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) &&
                     (frameNumber % 120 == 0))
-                    LOGI("%s grip pose %.2f %.2f %.2f; stick %.2f %.2f trigger %.2f",
+                    LOGI("%s grip %.2f %.2f %.2f; aim-valid=%d; stick %.2f %.2f trigger %.2f button=%d",
                         h == 0 ? "left" : "right", grip.pose.position.x,
                         grip.pose.position.y, grip.pose.position.z,
+                        (aim.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) ? 1 : 0,
                         axis.currentState.x, axis.currentState.y,
-                        triggerState.currentState);
+                        triggerState.currentState, buttonState.currentState ? 1 : 0);
+                if (buttonState.isActive && buttonState.currentState &&
+                    buttonState.changedSinceLastSync) {
+                    XrHapticVibration pulse{XR_TYPE_HAPTIC_VIBRATION};
+                    pulse.amplitude = 0.25f;
+                    pulse.duration = 35000000;
+                    pulse.frequency = XR_FREQUENCY_UNSPECIFIED;
+                    XrHapticActionInfo hapticInfo{XR_TYPE_HAPTIC_ACTION_INFO};
+                    hapticInfo.action = haptic;
+                    hapticInfo.subactionPath = hands[h];
+                    xrApplyHapticFeedback(session, &hapticInfo,
+                        reinterpret_cast<const XrHapticBaseHeader*>(&pulse));
+                }
             }
         }
     }
