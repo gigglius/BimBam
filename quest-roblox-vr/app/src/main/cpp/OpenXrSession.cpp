@@ -1,4 +1,5 @@
 #include <jni.h>
+#include "ControllerState.h"
 #include <vulkan/vulkan.h>
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
@@ -128,6 +129,10 @@ struct Runtime {
 };
 
 std::mutex runtimeMutex;
+std::mutex inputStateMutex;
+BimBamVrControllerState controllerSnapshots[2]{};
+BimBamVrHeadState headSnapshot{};
+bool inputSnapshotsReady = false;
 std::unique_ptr<Runtime> activeRuntime;
 
 bool Runtime::initialize() {
@@ -619,6 +624,24 @@ void Runtime::frame() {
     bool good = xrOk(xrLocateViews(session, &locate, &vs, 2, &viewCount, views),
                      "xrLocateViews") && viewCount == 2;
 
+    if (good) {
+        BimBamVrHeadState snapshot{};
+        snapshot.pose.position[0] = (views[0].pose.position.x + views[1].pose.position.x) * 0.5f;
+        snapshot.pose.position[1] = (views[0].pose.position.y + views[1].pose.position.y) * 0.5f;
+        snapshot.pose.position[2] = (views[0].pose.position.z + views[1].pose.position.z) * 0.5f;
+        snapshot.pose.orientation_xyzw[0] = views[0].pose.orientation.x;
+        snapshot.pose.orientation_xyzw[1] = views[0].pose.orientation.y;
+        snapshot.pose.orientation_xyzw[2] = views[0].pose.orientation.z;
+        snapshot.pose.orientation_xyzw[3] = views[0].pose.orientation.w;
+        snapshot.pose.position_valid = (vs.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT) ? 1u : 0u;
+        snapshot.pose.orientation_valid = (vs.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT) ? 1u : 0u;
+        snapshot.pose.tracked = (vs.viewStateFlags & XR_VIEW_STATE_POSITION_TRACKED_BIT) &&
+                                (vs.viewStateFlags & XR_VIEW_STATE_ORIENTATION_TRACKED_BIT);
+        snapshot.valid = snapshot.pose.position_valid && snapshot.pose.orientation_valid;
+        snapshot.predicted_display_time = static_cast<uint64_t>(fs.predictedDisplayTime);
+        std::lock_guard<std::mutex> guard(inputStateMutex);
+        headSnapshot = snapshot;
+    }
     if (good && frameNumber % 120 == 0) {
         const float headX = (views[0].pose.position.x + views[1].pose.position.x) * 0.5f;
         const float headY = (views[0].pose.position.y + views[1].pose.position.y) * 0.5f;
@@ -648,6 +671,37 @@ void Runtime::frame() {
                 XrSpaceLocation aim{XR_TYPE_SPACE_LOCATION};
                 xrLocateSpace(gripSpaces[h], local, fs.predictedDisplayTime, &grip);
                 xrLocateSpace(aimSpaces[h], local, fs.predictedDisplayTime, &aim);
+                BimBamVrControllerState snapshot{};
+                auto copyPose = [](const XrPosef& source, XrSpaceLocation& location,
+                                   BimBamVrPose& target) {
+                    target.position[0] = source.position.x;
+                    target.position[1] = source.position.y;
+                    target.position[2] = source.position.z;
+                    target.orientation_xyzw[0] = source.orientation.x;
+                    target.orientation_xyzw[1] = source.orientation.y;
+                    target.orientation_xyzw[2] = source.orientation.z;
+                    target.orientation_xyzw[3] = source.orientation.w;
+                    target.position_valid = (location.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) ? 1u : 0u;
+                    target.orientation_valid = (location.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT) ? 1u : 0u;
+                    target.tracked = (location.locationFlags & XR_SPACE_LOCATION_POSITION_TRACKED_BIT) &&
+                                     (location.locationFlags & XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT);
+                };
+                copyPose(grip.pose, grip, snapshot.grip);
+                copyPose(aim.pose, aim, snapshot.aim);
+                snapshot.thumbstick[0] = axis.currentState.x;
+                snapshot.thumbstick[1] = axis.currentState.y;
+                snapshot.thumbstick_valid = axis.isActive ? 1u : 0u;
+                snapshot.trigger = triggerState.currentState;
+                snapshot.trigger_valid = triggerState.isActive ? 1u : 0u;
+                snapshot.buttons = buttonState.currentState ? 1ull : 0ull;
+                snapshot.buttons_valid = buttonState.isActive ? 1u : 0u;
+                snapshot.connected = (snapshot.grip.position_valid ||
+                                      snapshot.grip.orientation_valid) ? 1u : 0u;
+                {
+                    std::lock_guard<std::mutex> guard(inputStateMutex);
+                    controllerSnapshots[h] = snapshot;
+                    inputSnapshotsReady = true;
+                }
                 if ((grip.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) &&
                     (frameNumber % 120 == 0))
                     LOGI("%s grip %.2f %.2f %.2f; aim-valid=%d; stick %.2f %.2f trigger %.2f button=%d",
@@ -809,6 +863,23 @@ void Runtime::shutdown() {
     LOGI("OpenXR/Vulkan shutdown complete");
 }
 } // namespace
+
+extern "C" int32_t bimbam_vr_get_controller_state(
+        uint32_t hand_index, BimBamVrControllerState* out_state) {
+    if (hand_index > 1 || !out_state) return 0;
+    std::lock_guard<std::mutex> guard(inputStateMutex);
+    if (!inputSnapshotsReady) return 0;
+    *out_state = controllerSnapshots[hand_index];
+    return 1;
+}
+
+extern "C" int32_t bimbam_vr_get_head_state(BimBamVrHeadState* out_state) {
+    if (!out_state) return 0;
+    std::lock_guard<std::mutex> guard(inputStateMutex);
+    if (!headSnapshot.valid) return 0;
+    *out_state = headSnapshot;
+    return 1;
+}
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_gigglius_robloxvr_VrRuntimeProbe_nativeStartSession(
