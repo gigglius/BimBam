@@ -165,7 +165,7 @@ bool Runtime::initialize() {
     if (!xrOk(xrGetInstanceProcAddr(instance, "xrGetVulkanGraphicsRequirementsKHR",
         reinterpret_cast<PFN_xrVoidFunction*>(&getRequirements)),
         "get Vulkan requirements function")) return false;
-    XrVulkanGraphicsRequirementsKHR req{XR_TYPE_VULKAN_GRAPHICS_REQUIREMENTS_KHR};
+    XrGraphicsRequirementsVulkanKHR req{XR_TYPE_GRAPHICS_REQUIREMENTS_VULKAN_KHR};
     if (!xrOk(getRequirements(instance, system, &req),
               "xrGetVulkanGraphicsRequirementsKHR")) return false;
     if (req.minApiVersionSupported > req.maxApiVersionSupported) {
