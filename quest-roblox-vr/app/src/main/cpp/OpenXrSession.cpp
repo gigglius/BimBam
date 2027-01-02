@@ -1,8 +1,7 @@
-#define XR_USE_PLATFORM_ANDROID
-#define XR_USE_GRAPHICS_API_VULKAN
+#include <jni.h>
+#include <vulkan/vulkan.h>
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
-#include <vulkan/vulkan.h>
 #include <stdint.h>
 namespace vert_shader {
 static const uint32_t shader[] =
